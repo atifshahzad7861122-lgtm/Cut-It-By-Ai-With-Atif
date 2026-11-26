@@ -1,10 +1,10 @@
-"""Where Cut it by Ai With Atif keeps everything: one folder, which the owner can see, open and move.
+"""Where PeakCut keeps everything: one folder, which the owner can see, open and move.
 
-Everything Cut it by Ai With Atif makes or downloads lives in one folder: the videos, the clips, the recordings, the list of
-creators, the database and the speech model. By default that is the "data" folder inside Cut it by Ai With Atif's own folder.
+Everything PeakCut makes or downloads lives in one folder: the videos, the clips, the recordings, the list of
+creators, the database and the speech model. By default that is the "data" folder inside PeakCut's own folder.
 It can be moved (to a bigger drive, for instance) from Settings, Storage: the choice is written to storage.json,
-and the next time Cut it by Ai With Atif starts it moves what is there and carries on from the new place (see config.py; nothing
-is moved while Cut it by Ai With Atif is running, when files are open)."""
+and the next time PeakCut starts it moves what is there and carries on from the new place (see config.py; nothing
+is moved while PeakCut is running, when files are open)."""
 import json
 import os
 import subprocess
@@ -29,7 +29,7 @@ def _size(folder: Path) -> int:
 
 
 def used_bytes() -> int:
-    """How much Cut it by Ai With Atif's folder holds. Added up at most once a minute."""
+    """How much PeakCut's folder holds. Added up at most once a minute."""
     if time.time() - _used["at"] > 60:
         _used.update(at=time.time(), bytes=_size(config.DATA_DIR))
     return _used["bytes"]
@@ -76,12 +76,12 @@ def info(local: bool) -> dict:
     return {"path": str(config.DATA_DIR.resolve()), "drive": drive_of(config.DATA_DIR), "free_gb": round(free, 1),
             "total_gb": round(total, 1), "used_gb": round(used_bytes() / 1e9, 2), "min_free_gb": load.MIN_FREE_DISK_GB,
             "full": free < load.MIN_FREE_DISK_GB, "fixed": config.DATA_FROM == "env", "pending": pending(),
-            # opening a folder or showing a "choose folder" window only makes sense on the computer Cut it by Ai With Atif runs on
+            # opening a folder or showing a "choose folder" window only makes sense on the computer PeakCut runs on
             "local": bool(local)}
 
 
 def open_folder():
-    """Show Cut it by Ai With Atif's folder in the computer's file manager."""
+    """Show PeakCut's folder in the computer's file manager."""
     p = str(config.DATA_DIR.resolve())
     if sys.platform == "win32":
         os.startfile(p)                                   # noqa: S606 - the owner's own folder, on their own computer

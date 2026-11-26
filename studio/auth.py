@@ -58,12 +58,9 @@ def throttle(key: str, limit: int, window: int):
     """Raise if `key` has been used more than `limit` times in the last `window` seconds."""
     now, key = time.time(), key[:200]
     with _lock:
-        if len(_attempts) >= 10000:     # never let the store of attempts grow without limit
+        if len(_attempts) > 20000:     # never let the store of attempts grow without limit
             for k in [k for k, v in _attempts.items() if not v or v[-1] < now - 3600]:
                 del _attempts[k]
-            if len(_attempts) >= 10000:
-                for k in list(_attempts.keys())[:len(_attempts) - 8000]:
-                    del _attempts[k]
         q = _attempts[key]
         while q and q[0] < now - window:
             q.popleft()

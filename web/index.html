@@ -3845,7 +3845,7 @@
       height: 24px
     }
 
-        .lay-prev.crop .ph i,
+    .lay-prev.crop .ph i,
     .lay-prev.left .ph i,
     .lay-prev.right .ph i,
     .lay-prev.gameplay .ph i {
@@ -4137,6 +4137,7 @@
       color: var(--faint);
       line-height: 1.4;
     }
+
     .moments {
       width: 100%;
       box-sizing: border-box;
@@ -4150,17 +4151,21 @@
       resize: vertical;
       min-height: 72px;
     }
+
     .moments:focus {
       outline: 2px solid var(--brand-soft);
     }
+
     .composer.compact .moments {
       background: var(--muted);
     }
+
     .xchecks {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
       gap: 8px;
     }
+
     .xchecks label {
       display: grid;
       grid-template-columns: auto 1fr;
@@ -4175,22 +4180,27 @@
       color: var(--text);
       transition: background-color .15s ease;
     }
+
     .xchecks label:hover {
       background: #EDE3DB;
     }
+
     .xchecks input {
       accent-color: var(--brand);
       margin: 3px 0 0;
     }
+
     .xchecks small {
       grid-column: 2;
       font-size: 12px;
       font-weight: 500;
       color: var(--faint);
     }
+
     .composer.compact .xchecks label {
       background: var(--muted);
     }
+
     @media (max-width:640px) {
       .xchecks {
         grid-template-columns: 1fr;
@@ -4206,6 +4216,7 @@
       flex-direction: column;
       gap: 24px;
     }
+
     .whop-hero {
       background: linear-gradient(135deg, rgba(255, 139, 51, 0.12) 0%, rgba(20, 20, 24, 0.6) 100%);
       border: 1px solid rgba(255, 139, 51, 0.25);
@@ -4217,6 +4228,7 @@
       align-items: center;
       gap: 16px;
     }
+
     .whop-hero-text h2 {
       margin: 0 0 6px;
       font-size: 22px;
@@ -4226,6 +4238,7 @@
       gap: 10px;
       color: var(--text);
     }
+
     .whop-hero-text p {
       margin: 0;
       font-size: 14px;
@@ -4233,11 +4246,13 @@
       max-width: 600px;
       line-height: 1.5;
     }
+
     .whop-stats {
       display: grid;
       grid-template-columns: repeat(3, minmax(0, 1fr));
       gap: 16px;
     }
+
     .whop-stat-card {
       background: var(--card, #1c1d22);
       border: 1px solid var(--border, rgba(255, 255, 255, 0.08));
@@ -4247,6 +4262,7 @@
       flex-direction: column;
       gap: 6px;
     }
+
     .whop-stat-label {
       font-size: 12px;
       font-weight: 600;
@@ -4254,14 +4270,17 @@
       text-transform: uppercase;
       letter-spacing: 0.05em;
     }
+
     .whop-stat-val {
       font-size: 28px;
       font-weight: 800;
       color: var(--text);
     }
+
     .whop-stat-val.earnings {
       color: #10B981;
     }
+
     .whop-filter-bar {
       display: flex;
       flex-wrap: wrap;
@@ -4269,11 +4288,13 @@
       align-items: center;
       justify-content: space-between;
     }
+
     .whop-categories {
       display: flex;
       flex-wrap: wrap;
       gap: 8px;
     }
+
     .whop-cat-btn {
       background: var(--card, #1c1d22);
       border: 1px solid var(--border, rgba(255, 255, 255, 0.08));
@@ -4285,15 +4306,18 @@
       cursor: pointer;
       transition: all .15s ease;
     }
+
     .whop-cat-btn:hover {
       color: var(--text);
       border-color: var(--brand);
     }
+
     .whop-cat-btn.active {
       background: var(--brand);
       border-color: var(--brand);
       color: #fff;
     }
+
     .whop-search {
       min-width: 240px;
       background: var(--card, #1c1d22);
@@ -4304,14 +4328,17 @@
       color: var(--text);
       outline: none;
     }
+
     .whop-search:focus {
       border-color: var(--brand);
     }
+
     .whop-grid {
       display: grid;
       grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
       gap: 20px;
     }
+
     .whop-card {
       background: var(--card, #1c1d22);
       border: 1px solid var(--border, rgba(255, 255, 255, 0.08));
@@ -4323,21 +4350,25 @@
       position: relative;
       transition: transform .15s ease, border-color .15s ease;
     }
+
     .whop-card:hover {
       border-color: rgba(255, 139, 51, 0.4);
       transform: translateY(-2px);
     }
+
     .whop-card-top {
       display: flex;
       justify-content: space-between;
       align-items: flex-start;
       gap: 12px;
     }
+
     .whop-creator-info {
       display: flex;
       align-items: center;
       gap: 12px;
     }
+
     .whop-avatar {
       width: 44px;
       height: 44px;
@@ -4351,16 +4382,19 @@
       font-size: 16px;
       flex: none;
     }
+
     .whop-creator-meta h3 {
       margin: 0;
       font-size: 16px;
       font-weight: 700;
       color: var(--text);
     }
+
     .whop-creator-meta .brand {
       font-size: 12px;
       color: var(--faint);
     }
+
     .whop-cpm-badge {
       background: rgba(16, 185, 129, 0.15);
       border: 1px solid rgba(16, 185, 129, 0.35);
@@ -4372,6 +4406,7 @@
       text-align: right;
       flex: none;
     }
+
     .whop-cpm-badge small {
       display: block;
       font-size: 10px;
@@ -4379,20 +4414,24 @@
       opacity: 0.85;
       text-transform: uppercase;
     }
+
     .whop-pool-bar {
       display: flex;
       flex-direction: column;
       gap: 6px;
     }
+
     .whop-pool-info {
       display: flex;
       justify-content: space-between;
       font-size: 12px;
       color: var(--faint);
     }
+
     .whop-pool-info b {
       color: var(--text);
     }
+
     .whop-rules {
       font-size: 13px;
       color: var(--faint);
@@ -4402,11 +4441,13 @@
       border-radius: 10px;
       border-left: 3px solid var(--brand);
     }
+
     .whop-tags {
       display: flex;
       flex-wrap: wrap;
       gap: 6px;
     }
+
     .whop-tag {
       font-size: 11px;
       background: rgba(255, 255, 255, 0.06);
@@ -4414,6 +4455,7 @@
       padding: 3px 8px;
       border-radius: 6px;
     }
+
     .whop-card-footer {
       display: flex;
       align-items: center;
@@ -4422,9 +4464,15 @@
       padding-top: 8px;
       gap: 12px;
     }
+
     @media (max-width: 768px) {
-      .whop-stats { grid-template-columns: 1fr; }
-      .whop-grid { grid-template-columns: 1fr; }
+      .whop-stats {
+        grid-template-columns: 1fr;
+      }
+
+      .whop-grid {
+        grid-template-columns: 1fr;
+      }
     }
 
 
@@ -9242,22 +9290,95 @@
       background: #CBD5E1 !important;
       border: 3px solid #F8FAFC !important;
     }
-  
-    .lay-prev.left .ph i { background: linear-gradient(90deg, #FFB27A, #FF8B33 45%, #5E3A2A) }
-    .lay-prev.right .ph i { background: linear-gradient(270deg, #FFB27A, #FF8B33 45%, #5E3A2A) }
-    .lay-prev.fit .ph { background: #000 }
-    .lay-prev.fit .ph::before { display: none }
-    .lay-prev.gameplay .ph { background: #000 }
-    .lay-prev.gameplay .ph::before { content: ""; position: absolute; top: 4px; right: 4px; width: 10px; height: 10px; border-radius: 2px; background: #FFB27A; opacity: 1; filter: none; z-index: 2 }
-    .ot.cap-head { display: flex; align-items: center; justify-content: space-between; gap: 4px 8px; flex-wrap: wrap }
-    .cap-head label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; color: var(--text) }
-    .cap-head input { accent-color: var(--brand); margin: 0 }
-    [data-caption-style]:disabled { opacity: .45; cursor: default }
-    .speech-list { display: flex; flex-direction: column; gap: 10px }
-    .speech-row { display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--r) }
-    .speech-info { flex: 1 1 240px; min-width: 0; display: flex; flex-direction: column; gap: 2px }
-    .speech-info .bar { max-width: 320px }
 
+    .lay-prev.left .ph i {
+      background: linear-gradient(90deg, #FFB27A, #FF8B33 45%, #5E3A2A)
+    }
+
+    .lay-prev.right .ph i {
+      background: linear-gradient(270deg, #FFB27A, #FF8B33 45%, #5E3A2A)
+    }
+
+    .lay-prev.fit .ph {
+      background: #000
+    }
+
+    .lay-prev.fit .ph::before {
+      display: none
+    }
+
+    .lay-prev.gameplay .ph {
+      background: #000
+    }
+
+    .lay-prev.gameplay .ph::before {
+      content: "";
+      position: absolute;
+      top: 4px;
+      right: 4px;
+      width: 10px;
+      height: 10px;
+      border-radius: 2px;
+      background: #FFB27A;
+      opacity: 1;
+      filter: none;
+      z-index: 2
+    }
+
+    .ot.cap-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 4px 8px;
+      flex-wrap: wrap
+    }
+
+    .cap-head label {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+      color: var(--text)
+    }
+
+    .cap-head input {
+      accent-color: var(--brand);
+      margin: 0
+    }
+
+    [data-caption-style]:disabled {
+      opacity: .45;
+      cursor: default
+    }
+
+    .speech-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px
+    }
+
+    .speech-row {
+      display: flex;
+      gap: 12px;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      padding: 14px 16px;
+      border: 1px solid var(--line);
+      border-radius: var(--r)
+    }
+
+    .speech-info {
+      flex: 1 1 240px;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 2px
+    }
+
+    .speech-info .bar {
+      max-width: 320px
+    }
   </style>
   <script>
     (function () {
@@ -9567,7 +9688,7 @@
           <div class="whop-stats">
             <div class="whop-stat-card">
               <span class="whop-stat-label">Estimated Rewards</span>
-              <span class="whop-stat-val earnings">$${(e.estimated_earnings || 0).toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2})}</span>
+              <span class="whop-stat-val earnings">$${(e.estimated_earnings || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
               <span class="sub" style="font-size:12px;">Based on campaign CPM rates & tracked views</span>
             </div>
             <div class="whop-stat-card">
@@ -10336,7 +10457,7 @@
       render();
     }
 
-    
+
     /* The language spoken in the video picks which speech model writes the transcript. Languages other than English
        need their model downloaded once (Settings → Speech models). */
     const LANG_NATIVE = { ar: "العربية" };
@@ -10995,7 +11116,7 @@
         if (!Number.isFinite(due) || due <= Date.now() / 1000) return toast("Choose a future date and time.", "bad");
         const save = d.querySelector('[type="submit"]'); save.disabled = true;
         try {
-          await send(`/api/posts/${p.id}/schedule`, {due_at:due, expected_due_at:p.due_at}, "PUT");
+          await send(`/api/posts/${p.id}/schedule`, { due_at: due, expected_due_at: p.due_at }, "PUT");
           d.close(); p.due_at = due;
           S.overview.posts.sort((a, b) => a.due_at - b.due_at);
           drawOverview(); loadOverview(); toast("Post time saved", "ok");
@@ -11457,7 +11578,7 @@
       ["security", "Security", "lock", "Password and signing out"]]),
       ["apps", "Connected apps", "plug", "Where your clips get posted"],
       ...(S.status.user?.is_admin ? [["speech", "Speech models", "chat", "The languages Cut it by Ai With Atif can hear"],
-                                     ["storage", "Storage", "folder", "Where videos and clips are kept"]] : [])];
+      ["storage", "Storage", "folder", "Where videos and clips are kept"]] : [])];
     const POPULAR_MODELS = {
       gemini: [
         { id: "gemini-2.5-flash", label: "gemini-2.5-flash", badge: "Recommended · Fast" },
@@ -11637,7 +11758,7 @@
         <section class="set-sec"><h2 style="color:var(--bad)">Delete account</h2><p class="help">Removes your account and everything in it for good: creators, recordings, videos, clips and history.</p>
           <button class="btn danger" data-act="delaccount">${ic("trash")}Delete my account</button></section>`;
         }
-                if (tab === "speech") {
+        if (tab === "speech") {
           const r = await api("/api/speech");
           body.innerHTML = `<section class="set-sec"><h2>Speech models</h2><p class="help">Cut it by Ai With Atif writes down what is said in a video with a speech model that runs on this computer, one per language. English is always here. Add another language to clip videos spoken in it, then choose that language when adding a video, or on a creator's Setup.</p>
           <div class="speech-list">${r.models.map(m => `<div class="speech-row"><div class="speech-info"><b>${esc(langName(m.id))}</b>
@@ -11715,7 +11836,7 @@
         }
       } catch (e) { body.innerHTML = `<div class="set-load">${esc(e.message)}</div>`; }
     }
-        async function ytCookiesCard(logo) {
+    async function ytCookiesCard(logo) {
       const st = await api("/api/youtube-cookies").catch(() => null);
       if (!st) return "";
       const open = S.setupOpen === "ytdl";
@@ -11776,7 +11897,7 @@
       D.sig = sig;
       put($("#dposts"), postPills(c));
     }
-        function postText() {
+    function postText() {
       const v = k => $(`#clipdlg [data-f="${k}"]`)?.value || "";
       return { title: v("title"), description: v("description"), hashtags: v("hashtags").split(/\s+/).map(h => h.replace(/^#+/, "")).filter(Boolean) };
     }

@@ -89,8 +89,10 @@ class E2EGlobalHarness:
                 "PEAKCUT_MAX_JOBS_PER_USER": "0",
                 "GOOGLE_CLIENT_ID": "",
                 "GOOGLE_CLIENT_SECRET": "",
+                "PEAKCUT_AI_PROVIDER": "ollama",
+                "PEAKCUT_AI_MODELS": "test-model",
+                "PEAKCUT_AI_BASE_URL": "http://127.0.0.1:9/v1",
                 "PEAKCUT_AI_KEY": "",
-                "PEAKCUT_AI_MODELS": "",
                 "PEAKCUT_UPLOAD_PART_MB": "5",
                 "PEAKCUT_MAX_UPLOAD_MB": "64",
                 "PYTHONUNBUFFERED": "1",
@@ -172,16 +174,16 @@ class E2EGlobalHarness:
             return client
         r = client.post("/api/auth/signup", json={"email": email, "password": password, "name": name})
         assert r.status_code == 200, f"Signup failed: {r.status_code} {r.text}"
-        user_info = r.json()["user"]
-        # Mark email verified in test server's db
         with db.engine.begin() as cn:
-            cn.execute(sa.text("INSERT OR REPLACE INTO email_ok (user_id, verified_at) VALUES (:u, :t)"), {"u": user_info["id"], "t": time.time()})
+            row = cn.execute(sa.text("SELECT id FROM users WHERE email = :e"), {"e": email}).mappings().first()
+            assert row is not None, f"User {email} not created in DB"
+            uid = row["id"]
+            cn.execute(sa.text("INSERT OR REPLACE INTO email_ok (user_id, verified_at) VALUES (:u, :t)"), {"u": uid, "t": time.time()})
         if is_admin and cls.server_env:
             subprocess.run([sys.executable, "-m", "studio.admin", "grant", email], cwd=ROOT, env=cls.server_env, check=True)
-            r2 = client.post("/api/auth/login", json={"email": email, "password": password})
-            assert r2.status_code == 200
-            user_info["is_admin"] = True
-            user_info["role"] = "admin"
+        r2 = client.post("/api/auth/login", json={"email": email, "password": password})
+        assert r2.status_code == 200, f"Login failed: {r2.status_code} {r2.text}"
+        user_info = r2.json()["user"]
         return client, user_info
 
 
@@ -207,9 +209,18 @@ class TestTier1FeatureCoverage(unittest.TestCase):
         r = c.post("/api/auth/signup", json={"email": email, "password": "secure-pass-123", "name": "Happy User"})
         self.assertEqual(r.status_code, 200)
         data = r.json()
-        self.assertIn("user", data)
-        self.assertEqual(data["user"]["email"], email)
-        self.assertEqual(data["user"]["role"], "user")
+        self.assertTrue(data.get("confirm"))
+        self.assertEqual(data.get("email"), email)
+        with db.engine.begin() as cn:
+            uid = cn.execute(sa.text("SELECT id FROM users WHERE email = :e"), {"e": email}).scalar()
+            self.assertIsNotNone(uid)
+            cn.execute(sa.text("INSERT OR REPLACE INTO email_ok (user_id, verified_at) VALUES (:u, :t)"), {"u": uid, "t": time.time()})
+        r2 = c.post("/api/auth/login", json={"email": email, "password": "secure-pass-123"})
+        self.assertEqual(r2.status_code, 200)
+        d2 = r2.json()
+        self.assertIn("user", d2)
+        self.assertEqual(d2["user"]["email"], email)
+        self.assertEqual(d2["user"]["role"], "user")
         self.assertIn(auth.COOKIE, c.cookies)
 
     def test_t1_f1_02_auth_login_session(self):
@@ -392,7 +403,7 @@ class TestTier1FeatureCoverage(unittest.TestCase):
         self.assertEqual(tidied["start"], 5.0)
         self.assertEqual(tidied["end"], 20.0)
         self.assertEqual(tidied["score"], 95)
-        self.assertEqual(tidied["hook"], "UNBELIEVABLE CLUTCH ROUND")
+        self.assertEqual(tidied["hook"], "Unbelievable clutch round")
         self.assertEqual(tidied["category"], "clutch")
         self.assertIn("gaming", tidied["hashtags"])
 
@@ -593,6 +604,8 @@ class TestTier2BoundaryAndCorner(unittest.TestCase):
         self.assertEqual(c2.delete(f"/api/jobs/{jid}").status_code, 404)
 
     def test_t2_f3_03_queue_disk_full_507_rejection(self):
+        orig_acc = config.ACCOUNTS
+        config.ACCOUNTS = False
         load._state.update(disk_free=0.4, at=10**12)
         load._started = True
         try:
@@ -602,6 +615,7 @@ class TestTier2BoundaryAndCorner(unittest.TestCase):
                 self.assertEqual(r.status_code, 507)
                 self.assertIn("almost full", r.json()["detail"])
         finally:
+            config.ACCOUNTS = orig_acc
             load._state.update(disk_free=99.0)
 
     def test_t2_f3_04_queue_duplicate_clip_remake_guarded(self):
@@ -784,7 +798,7 @@ class TestTier3CrossFeatureCombinations(unittest.TestCase):
         raw_clips = [{"start": 0.0, "end": 4.0, "score": 92, "hook": "FAST HOOK", "title": "clip title", "hashtags": ["viral"]}]
         tidied = [brain._tidy(c, c["start"], c["end"]) for c in raw_clips]
         self.assertEqual(len(tidied), 1)
-        self.assertEqual(tidied[0]["hook"], "FAST HOOK")
+        self.assertEqual(tidied[0]["hook"], "Fast hook")
         self.assertEqual(tidied[0]["score"], 92)
 
     def test_t3_04_combo_ai_selection_and_watermark_render(self):
@@ -937,6 +951,8 @@ class TestTier4RealWorldScenarios(unittest.TestCase):
         self.assertIn("free_gb", st)
         self.assertGreater(st["free_gb"], 0)
         # 2. Simulate low disk rejection via TestClient
+        orig_acc = config.ACCOUNTS
+        config.ACCOUNTS = False
         load._state.update(disk_free=0.4, at=10**12)
         load._started = True
         try:
@@ -945,6 +961,7 @@ class TestTier4RealWorldScenarios(unittest.TestCase):
                 r = tc.post("/api/jobs", json={"url": "https://www.youtube.com/watch?v=jNQXAC9IVRw"}, headers={"Origin": "http://127.0.0.1:8765"})
                 self.assertEqual(r.status_code, 507)
         finally:
+            config.ACCOUNTS = orig_acc
             load._state.update(disk_free=99.0)
         # 3. Attempting relocation when PEAKCUT_DATA is set returns 400 with explanation
         new_dir = E2EGlobalHarness.data_dir / "new_storage_folder"

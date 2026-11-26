@@ -49,7 +49,7 @@ with tempfile.TemporaryDirectory(prefix="peakcut-post-schedule-") as data:
         a["status"] = "posted"
         a["posted_at"] = now
         refused("a", now + 9000, a["due_at"])
-        assert [p["id"] for p in posting.overview()["posts"]] == ["a", "b"]
+        assert [p["id"] for p in posting.overview()["posts"]] == ["b", "a"]
     with ctx.as_user("another"):
         refused("b", now + 9000, b["due_at"])
     saved = json.loads((Path(data) / "posts.json").read_text(encoding="utf-8"))

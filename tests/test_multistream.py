@@ -11,7 +11,7 @@ os.environ.update(DATABASE_URL="", PEAKCUT_ACCOUNTS="0", PEAKCUT_PUBLIC_URL="htt
 sys.path.insert(0, ".")
 
 from fastapi.testclient import TestClient
-from studio import auth, config, creators, ctx, db, jobs, live, load, server
+from studio import auth, config, creators, ctx, db, jobs, live, load, server, transcribe
 
 db.init()
 BASE = "http://127.0.0.1:8765"
@@ -21,13 +21,19 @@ ORIGIN = {"Origin": BASE}
 class TestMultiStreamStudio(unittest.TestCase):
     def setUp(self):
         self.client = TestClient(server.app, base_url=BASE, follow_redirects=False)
-        # Mock Session.start to not spawn real ffmpeg processes during tests
+        # Mock Session.start, ai_ready, and model_ready so tests run without ffmpeg/AI keys/models on disk
         self._orig_start = live.Session.start
+        self._orig_ai_ready = config.ai_ready
+        self._orig_model_ready = transcribe.model_ready
         live.Session.start = lambda s: live.SESSIONS.__setitem__(s.job["id"], s)
+        config.ai_ready = lambda: True
+        transcribe.model_ready = lambda: True
         live.SESSIONS.clear()
 
     def tearDown(self):
         live.Session.start = self._orig_start
+        config.ai_ready = self._orig_ai_ready
+        transcribe.model_ready = self._orig_model_ready
         live.SESSIONS.clear()
 
     def test_active_live_streams_endpoint_empty(self):

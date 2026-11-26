@@ -1,6 +1,8 @@
 import re
+import sys
 import unittest
 from unittest.mock import MagicMock, patch
+sys.path.insert(0, ".")
 from studio import live
 
 class TestLiveYouTubeChat(unittest.TestCase):
