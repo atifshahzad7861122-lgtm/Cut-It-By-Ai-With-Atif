@@ -20,7 +20,9 @@ FONTS = {"Poppins ExtraBold": "Poppins-ExtraBold.ttf", "Poppins Black": "Poppins
          "Permanent Marker": "PermanentMarker-Regular.ttf", "Righteous": "Righteous-Regular.ttf"}
 # how the word being said stands out: grows in its colour, sits in a box of that colour, the said words fill with it, or nothing
 ANIMS = {"pop": "Pop", "box": "Box", "fill": "Fill", "none": "Plain"}
-LAYOUTS = ("blur", "zoom", "crop", "left", "right", "fit", "split", "gameplay")
+LAYOUTS = ("blur", "zoom", "crop", "left", "right", "fit", "split", "gameplay",
+           "split_tr", "split_tl", "split_br", "split_bl", "split_top",
+           "stack", "bottom", "fill", "game", "pip_tl", "pip_tr", "pip_bl", "pip_br", "circle", "side")
 MAX_OWN = 30
 
 _CAP = {"show": True, "anim": "pop", "font": "Poppins ExtraBold", "color": "FFFFFF", "hi": "FFF000", "key": "FFFFFF", "outline": 7,
@@ -39,9 +41,21 @@ LEGACY = {"bounce": {},
           "hype": {"font": "Anton", "size": 152, "hi": "FF3C3C", "key": "FFD700", "per": 2, "pop": 114},
           "clean": {"size": 100, "hi": "FFD76B", "outline": 5, "upper": False, "per": 4, "pop": 106}}
 LEGACY_NAMES = {"bounce": "Bounce", "hype": "Hype", "clean": "Clean"}
-LAYOUT_NAMES = {"blur": "Full + blur", "zoom": "Zoomed in", "crop": "Fill the screen", "left": "Fill, keep the left side",
-                "right": "Fill, keep the right side", "fit": "Full frame on black", "split": "Split screen (two people)",
-                "gameplay": "Gameplay + facecam in the corner"}
+LAYOUT_NAMES = {
+    "blur": "Full + blur", "zoom": "Zoomed in", "crop": "Fill the screen", "left": "Fill, keep the left side",
+    "right": "Fill, keep the right side", "fit": "Full frame on black",
+    "split": "Split: Creator top + Gameplay bottom (Auto)",
+    "split_tr": "Split: Creator Top-Right + Gameplay",
+    "split_tl": "Split: Creator Top-Left + Gameplay",
+    "split_br": "Split: Creator Bottom-Right + Gameplay",
+    "split_bl": "Split: Creator Bottom-Left + Gameplay",
+    "split_top": "Split: Creator Center + Gameplay",
+    "gameplay": "Gameplay + facecam in the corner",
+    "stack": "Stack: Camera above gameplay", "bottom": "Bottom: Camera below gameplay",
+    "game": "Gameplay only", "circle": "Circle camera above game", "side": "Side by side columns",
+    "pip_tl": "Floating cam top-left", "pip_tr": "Floating cam top-right",
+    "pip_bl": "Floating cam bottom-left", "pip_br": "Floating cam bottom-right",
+}
 
 BUILTIN = [
     {"id": "b-bounce", "name": "Bounce", "look": _look(LEGACY["bounce"])},
@@ -356,6 +370,9 @@ def sample_v() -> int:
     return int(f.stat().st_mtime) if f.is_file() else 0
 
 
+_SAMPLE_LOCK = threading.Lock()
+
+
 def sample() -> tuple:
     """(video, picture) the style previews play: ten silent seconds of the video the account picked for it, else its
     newest video, so people see their styles on their own footage; or moving colours when they have none yet.
@@ -374,42 +391,43 @@ def sample() -> tuple:
         if len(cands) >= 12 and not picked:
             break
     cands = list(dict.fromkeys(cands))[:12]
-    # kept once made, so previews don't change with every new video; made again when its video is gone (or when it
-    # was the moving colours and there's a video now)
-    if mp4.is_file() and mp4.stat().st_size > 20000 and jpg.is_file() and blur.is_file() and made.is_file():
-        was = made.read_text(encoding="utf-8")
-        if (was == "colours" and not cands) or (was != "colours" and Path(was).is_file()):
-            return mp4, jpg
-    tmp = d / "style-sample.tmp.mp4"
+    with _SAMPLE_LOCK:
+        # kept once made, so previews don't change with every new video; made again when its video is gone (or when it
+        # was the moving colours and there's a video now)
+        if mp4.is_file() and mp4.stat().st_size > 20000 and jpg.is_file() and blur.is_file() and made.is_file():
+            was = made.read_text(encoding="utf-8")
+            if (was == "colours" and not cands) or (was != "colours" and Path(was).is_file()):
+                return mp4, jpg
+        tmp = d / "style-sample.tmp.mp4"
 
-    def make(inp):
-        subprocess.run(["ffmpeg", "-y", "-v", "error", *inp, "-an", "-vf", "scale=640:360:force_original_aspect_ratio=increase,crop=640:360,fps=24",
-                        "-c:v", "libx264", "-preset", "veryfast", "-crf", "28", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(tmp)],
-                       capture_output=True, timeout=120, creationflags=media.NO_WINDOW)
-        return tmp.is_file() and tmp.stat().st_size > 20000          # a real few seconds of video, not an empty file
+        def make(inp):
+            subprocess.run(["ffmpeg", "-y", "-v", "error", *inp, "-an", "-vf", "scale=640:360:force_original_aspect_ratio=increase,crop=640:360,fps=24",
+                            "-c:v", "libx264", "-preset", "veryfast", "-crf", "28", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(tmp)],
+                           capture_output=True, timeout=120, creationflags=media.NO_WINDOW)
+            return tmp.is_file() and tmp.stat().st_size > 20000          # a real few seconds of video, not an empty file
 
-    ok, key = False, "colours"
-    for src in cands:
-        try:      # how long this file really is (a recording's piece is much shorter than the recording)
-            dur = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", src],
-                                       capture_output=True, text=True, timeout=30, creationflags=media.NO_WINDOW).stdout.strip() or 0)
-        except (ValueError, subprocess.SubprocessError, OSError):
-            continue
-        if dur < 3:
-            continue
-        start = max(0.0, min(dur * 0.3, dur - SAMPLE_SECONDS - 1)) if dur > SAMPLE_SECONDS + 2 else 0.0
-        if make(["-ss", f"{start:.1f}", "-t", str(SAMPLE_SECONDS), "-i", src]):
-            ok, key = True, src
-            break
-    if not ok and not make(["-f", "lavfi", "-i", f"gradients=s=640x360:c0=0x5B3B2C:c1=0xC26A3A:c2=0x3A5A6B:c3=0xFF8B33:speed=0.03:d={SAMPLE_SECONDS}"]):
-        raise RuntimeError("Couldn't make the style preview video")
-    tmp.replace(mp4)
-    subprocess.run(["ffmpeg", "-y", "-v", "error", "-ss", "0", "-i", str(mp4), "-frames:v", "1", "-q:v", "4", str(jpg)],
-                   capture_output=True, timeout=60, creationflags=media.NO_WINDOW, check=True)
-    subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(jpg), "-vf", "scale=96:54,boxblur=6:2,eq=brightness=-0.14:saturation=1.15,scale=320:180",
-                    "-q:v", "5", str(blur)], capture_output=True, timeout=60, creationflags=media.NO_WINDOW, check=True)
-    made.write_text(key, encoding="utf-8")
-    (d / "style-sample-cam.json").unlink(missing_ok=True)
+        ok, key = False, "colours"
+        for src in cands:
+            try:      # how long this file really is (a recording's piece is much shorter than the recording)
+                dur = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", src],
+                                           capture_output=True, text=True, timeout=30, creationflags=media.NO_WINDOW).stdout.strip() or 0)
+            except (ValueError, subprocess.SubprocessError, OSError):
+                continue
+            if dur < 3:
+                continue
+            start = max(0.0, min(dur * 0.3, dur - SAMPLE_SECONDS - 1)) if dur > SAMPLE_SECONDS + 2 else 0.0
+            if make(["-ss", f"{start:.1f}", "-t", str(SAMPLE_SECONDS), "-i", src]):
+                ok, key = True, src
+                break
+        if not ok and not make(["-f", "lavfi", "-i", f"gradients=s=640x360:c0=0x5B3B2C:c1=0xC26A3A:c2=0x3A5A6B:c3=0xFF8B33:speed=0.03:d={SAMPLE_SECONDS}"]):
+            raise RuntimeError("Couldn't make the style preview video")
+        tmp.replace(mp4)
+        subprocess.run(["ffmpeg", "-y", "-v", "error", "-ss", "0", "-i", str(mp4), "-frames:v", "1", "-q:v", "4", str(jpg)],
+                       capture_output=True, timeout=60, creationflags=media.NO_WINDOW, check=True)
+        subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(jpg), "-vf", "scale=96:54,boxblur=6:2,eq=brightness=-0.14:saturation=1.15,scale=320:180",
+                        "-q:v", "5", str(blur)], capture_output=True, timeout=60, creationflags=media.NO_WINDOW, check=True)
+        made.write_text(key, encoding="utf-8")
+        (d / "style-sample-cam.json").unlink(missing_ok=True)
     return mp4, jpg
 
 

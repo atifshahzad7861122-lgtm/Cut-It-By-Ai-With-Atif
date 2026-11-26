@@ -388,7 +388,7 @@ def create(source: dict, options: dict, enqueue=True, creator=None, kind="video"
     opts = {**base, **picked}
     # the look of its clips: the template picked for this video, else the streamer's, else the account's default
     opts["template"], opts["look"] = templates.pick(opts.get("template"), c)
-    if picked.get("layout") and not picked.get("template"):    # a layout chosen for this video (e.g. gameplay) wins
+    if picked.get("layout"):                        # an explicit layout chosen for this video wins over the template's
         opts["look"] = {**opts["look"], "layout": picked["layout"]}
     opts["layout"] = opts["look"]["layout"]
     if "quality" not in picked:                     # worked out from the style: as sharp as what it shows needs
@@ -563,7 +563,10 @@ def request_render(jid, cid, changes: dict):
         t = templates.get(str(changes["template"])[:12])
         if not t:
             raise ValueError("That style isn't there any more. Pick another one.")
-        new.update(template=t["id"], look=templates.clean_look(t["look"]), layout=t["look"]["layout"])
+        look = templates.clean_look(t["look"])
+        if changes.get("layout") in render.LAYOUTS:
+            look["layout"] = changes["layout"]
+        new.update(template=t["id"], look=look, layout=look["layout"])
     elif "style" in changes or "layout" in changes:  # the old caption style and layout choices
         new.pop("look", None)
         new["template"] = ""

@@ -43,7 +43,7 @@ app = FastAPI(title="Cut it by Ai With Atif", docs_url=None, redoc_url=None, ope
 WEB = config.ROOT / "web"
 OPEN = ("/api/auth/", "/pub/", "/api/public", "/auth/google/", "/auth/verify", "/brand/", "/assets/", "/webhooks/meta/", "/healthz", "/favicon.ico", "/favicon.svg", "/manifest.json", "/robots.txt", "/sitemap.xml")
 PAGES = {"/": "landing.html", "/login": "auth.html", "/signup": "auth.html", "/reset": "reset.html",
-         "/privacy": "legal.html", "/terms": "legal.html", "/acceptable-use": "legal.html",
+         "/legal": "legal.html", "/privacy": "legal.html", "/terms": "legal.html", "/acceptable-use": "legal.html",
          "/data-deletion": "legal.html"}
 VIDEO_TYPES = {".mp4", ".mov", ".mkv", ".webm", ".m4v", ".ts", ".flv"}
 CSP = ("default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
@@ -482,6 +482,7 @@ LEGAL = {
 }
 
 
+@app.get("/legal")
 @app.get("/privacy")
 @app.get("/terms")
 @app.get("/acceptable-use")
@@ -489,7 +490,9 @@ LEGAL = {
 def legal_page(request: Request):
     """Public, so Google's app review (and anyone) can read them. Business name, law and contact come from settings."""
     import html as _h
-    page = request.url.path.strip("/")
+    page = request.url.path.strip("/") or "privacy"
+    if page == "legal":
+        page = "privacy"
     title, desc = LEGAL[page]
     contact = config.CONTACT_EMAIL
     who = (f'<a href="mailto:{_h.escape(contact)}">{_h.escape(contact)}</a>' if contact
