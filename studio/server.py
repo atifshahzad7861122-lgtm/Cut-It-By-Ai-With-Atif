@@ -870,22 +870,19 @@ _disk: dict = {}
 
 
 def _quota():
-    """Each account has a fixed amount of disk space. Measured at most once a minute."""
+    """One shared budget: what the drive really has, minus a reserve that is never used. Each account has its own
+    limit inside that budget (never more than the budget itself). Measured at most once a minute."""
     if load.disk_full():
         from . import storage
         raise HTTPException(507, storage.full_message())
+    from . import storage
     uid = ctx.uid()
-    got = _disk.get(uid)
-    if not got or time.time() - got[0] > 60:
-        total = 0
-        for root, _dirs, files in os.walk(config.user_dir(uid)):
-            for f in files:
-                try:
-                    total += os.path.getsize(os.path.join(root, f))
-                except OSError:
-                    pass
-        got = _disk[uid] = (time.time(), total)
-    if got[1] > config.MAX_USER_GB * 1e9:
+    if storage.used_bytes() > storage.budget_bytes():
+        raise HTTPException(507, f"PeakCut's storage is full: it keeps {storage.reserve_gb():g} GB of this drive free. "
+                                 "Delete some older videos, or move PeakCut's folder to a bigger drive.")
+    used = storage.user_used_bytes(uid)
+    limit = min(config.MAX_USER_GB, storage.budget_bytes() / 1e9) * 1e9
+    if used > limit:
         raise HTTPException(507, "Your storage is full. Delete some older videos to make room.")
 
 
@@ -1105,6 +1102,17 @@ def _up_active(d: Path) -> float:
     return newest
 
 
+def _up_drop(d):
+    """Throw an unfinished upload away, and let go of the room it was holding."""
+    from . import storage
+    try:
+        meta = json.loads((d / "meta.json").read_text(encoding="utf-8"))
+        storage.release(meta.get("reservation"))
+    except (OSError, ValueError):
+        pass
+    shutil.rmtree(d, ignore_errors=True)
+
+
 def _up_sweep():
     """Forget uploads that were started and never finished: anyone's after six hours, and the asker's own once
     they have stood still for UP_IDLE_SEC. An upload cut short by closing the tab or reloading the page never
@@ -1116,9 +1124,9 @@ def _up_sweep():
                 continue
             idle = time.time() - _up_active(d)
             if idle > 6 * 3600:
-                shutil.rmtree(d, ignore_errors=True)
+                _up_drop(d)
             elif idle > UP_IDLE_SEC and json.loads((d / "meta.json").read_text(encoding="utf-8")).get("user") == me:
-                shutil.rmtree(d, ignore_errors=True)
+                _up_drop(d)
         except (OSError, ValueError):
             pass
 
@@ -1151,8 +1159,6 @@ def upload_start(body: dict = Body(...)):
         raise HTTPException(400, "Bad file size.")
     if size > config.MAX_UPLOAD_MB * 1024 * 1024:
         raise HTTPException(413, f"That file is too big. The limit is {config.MAX_UPLOAD_MB} MB.")
-    if _disk.get(ctx.uid(), (0, 0))[1] + size > config.MAX_USER_GB * 1e9:
-        raise HTTPException(507, "There isn't room for this file in your storage. Delete some older videos to make room.")
     creator = str(body.get("creator") or "")
     if creator and not creators.get(creator):
         raise HTTPException(404, "No such streamer")
@@ -1172,20 +1178,30 @@ def upload_start(body: dict = Body(...)):
             if json.loads((d / "meta.json").read_text(encoding="utf-8")).get("user") != ctx.uid():
                 continue
             if time.time() - max(f.stat().st_mtime for f in [d, *d.iterdir()]) > 15 * 60:
-                shutil.rmtree(d, ignore_errors=True)
+                _up_drop(d)
             else:
                 mine += 1
         except (OSError, ValueError):
             pass
     if mine >= config.MAX_ACTIVE_JOBS_PER_USER:
         raise HTTPException(429, f"You already have {mine} uploads in progress. Let one finish first.")
+    from . import storage
+    try:                                         # held room: a second upload cannot spend the same free gigabytes
+        reservation = storage.reserve(ctx.uid(), size)
+    except ValueError as e:
+        raise HTTPException(507, str(e))
     part = config.UPLOAD_PART_MB * 1024 * 1024
     upid = os.urandom(12).hex()
     d = _up_root() / f"up-{upid}"
-    d.mkdir()
-    meta = {"user": ctx.uid(), "name": name, "ext": ext, "size": size, "part": part, "parts": -(-size // part),
-            "options": opts, "creator": creator, "t": time.time()}
-    (d / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
+    try:
+        d.mkdir()
+        meta = {"user": ctx.uid(), "name": name, "ext": ext, "size": size, "part": part, "parts": -(-size // part),
+                "options": opts, "creator": creator, "t": time.time(), "reservation": reservation}
+        (d / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
+    except OSError:
+        storage.release(reservation)
+        shutil.rmtree(d, ignore_errors=True)
+        raise HTTPException(507, "There wasn't room to start this upload. Free up some space and try again.")
     return {"id": upid, "part": part, "parts": meta["parts"]}
 
 
@@ -1244,8 +1260,10 @@ def upload_finish(upid: str):
                         shutil.copyfileobj(src, out, 4 * 1024 * 1024)
         except OSError:
             jobs.delete(job["id"])
+            storage.release(meta.get("reservation"))
             raise HTTPException(507, "There wasn't room to save this file. Delete some older videos and try again.")
         shutil.rmtree(d, ignore_errors=True)
+    storage.release(meta.get("reservation"))
     _disk.pop(ctx.uid(), None)
     job["source"]["path"] = str(dest)
     jobs.enqueue(job)
@@ -1254,8 +1272,11 @@ def upload_finish(upid: str):
 
 @app.delete("/api/upload/{upid}")
 def upload_cancel(upid: str):
-    _up_get(upid)
+    meta = _up_get(upid)
+    from . import storage
+    storage.release(meta.get("reservation"))
     shutil.rmtree(_up_root() / f"up-{upid}", ignore_errors=True)
+    _disk.pop(ctx.uid(), None)
     return {"ok": True}
 
 

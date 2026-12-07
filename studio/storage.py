@@ -7,14 +7,20 @@ and the next time PeakCut starts it moves what is there and carries on from the 
 is moved while PeakCut is running, when files are open)."""
 import json
 import os
+import secrets
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
 from . import config, load
 
 _used = {"at": 0.0, "bytes": 0}
+_user_used: dict = {}                    # user -> (when, bytes)
+_reserved: dict = {}                     # reservation id -> (user, bytes, when)
+_res_lock = threading.Lock()
+RESERVE_SECONDS = 6 * 3600               # an abandoned upload's reservation is let go after this
 
 
 def _size(folder: Path) -> int:
@@ -56,6 +62,79 @@ def shutil_free(path: Path) -> float:
     return shutil.disk_usage(path).free / 1e9
 
 
+def reserve_gb() -> float:
+    """How much room must always be left free on the drive (15 GB by default, PEAKCUT_STORAGE_RESERVE_GB)."""
+    return max(0.0, float(config.STORAGE_RESERVE_GB))
+
+
+def _free_gb() -> float:
+    try:
+        return shutil_free(config.DATA_DIR)
+    except OSError:
+        return 0.0
+
+
+def budget_bytes() -> int:
+    """What PeakCut may use in total: the drive's real free space minus the reserve. Never a fixed 40 GB."""
+    return int(max(0.0, _free_gb() - reserve_gb()) * 1e9)
+
+
+def user_used_bytes(uid: str) -> int:
+    """One account's folder, added up at most once a minute."""
+    got = _user_used.get(uid)
+    if not got or time.time() - got[0] > 60:
+        try:
+            got = (time.time(), _size(config.user_dir(uid)))
+        except (OSError, ValueError):
+            got = (time.time(), 0)
+        _user_used[uid] = got
+    return got[1]
+
+
+def reserved_bytes(uid: str = None) -> int:
+    with _res_lock:
+        now = time.time()
+        for rid, (_u, _n, at) in list(_reserved.items()):
+            if now - at > RESERVE_SECONDS:
+                _reserved.pop(rid, None)
+        return sum(n for (u, n, _at) in _reserved.values() if uid is None or u == uid)
+
+
+def reserve(uid: str, size: int) -> str:
+    """Hold room for an upload that is about to start. Two uploads cannot both fit into the last free gigabyte:
+    the account limit and the global budget are checked together, under one lock."""
+    try:
+        size = int(size)
+    except (TypeError, ValueError):
+        raise ValueError("Bad file size.") from None
+    if size <= 0:
+        raise ValueError("Bad file size.")
+    with _res_lock:
+        now = time.time()
+        for rid, (_u, _n, at) in list(_reserved.items()):
+            if now - at > RESERVE_SECONDS:
+                _reserved.pop(rid, None)
+        used = user_used_bytes(uid)
+        mine = sum(n for (u, n, _at) in _reserved.values() if u == uid)
+        account_limit = config.MAX_USER_GB * 1e9
+        if used + mine + size > account_limit:
+            raise ValueError("There isn't room for this file in your storage. Delete some older videos to make room.")
+        if used_bytes() + sum(n for (_u, n, _at) in _reserved.values()) + size > budget_bytes():
+            raise ValueError(f"There isn't room on this drive: {_free_gb():.1f} GB free, and PeakCut must keep "
+                             f"{reserve_gb():g} GB free. Free up some space, or move PeakCut's folder to a bigger drive.")
+        rid = secrets.token_hex(8)
+        _reserved[rid] = (uid, size, now)
+        return rid
+
+
+def release(rid: str) -> None:
+    """An upload finished, failed or was cancelled: its held room goes back."""
+    if not rid:
+        return
+    with _res_lock:
+        _reserved.pop(rid, None)
+
+
 def pending() -> str:
     """A new folder that was chosen and takes effect at the next start, or ""."""
     try:
@@ -68,13 +147,15 @@ def pending() -> str:
 
 def info(local: bool) -> dict:
     import shutil
+    free = _free_gb()
     try:
-        u = shutil.disk_usage(config.DATA_DIR)
-        free, total = u.free / 1e9, u.total / 1e9
+        total = shutil.disk_usage(config.DATA_DIR).total / 1e9
     except OSError:
-        free, total = 0.0, 0.0
+        total = 0.0
     return {"path": str(config.DATA_DIR.resolve()), "drive": drive_of(config.DATA_DIR), "free_gb": round(free, 1),
             "total_gb": round(total, 1), "used_gb": round(used_bytes() / 1e9, 2), "min_free_gb": load.MIN_FREE_DISK_GB,
+            "reserve_gb": reserve_gb(), "budget_gb": round(budget_bytes() / 1e9, 1),
+            "account_limit_gb": round(min(config.MAX_USER_GB, budget_bytes() / 1e9), 1),
             "full": free < load.MIN_FREE_DISK_GB, "fixed": config.DATA_FROM == "env", "pending": pending(),
             # opening a folder or showing a "choose folder" window only makes sense on the computer PeakCut runs on
             "local": bool(local)}
