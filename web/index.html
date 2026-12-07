@@ -3707,7 +3707,7 @@ function drawMultiStream() {
   }
 }
 
-let S_whop = {campaigns: [], earnings: {active_campaigns: 0, total_views: 0, estimated_earnings: 0}, category: "", query: "", loading: false, loaded: false};
+let S_whop = {campaigns: [], earnings: {active_campaigns: 0, actual_views: 0, estimated_rewards: 0, confirmed_rewards: 0, paid_earnings: 0, unattributed_views: 0, currency: "USD", basis: ""}, category: "", query: "", loading: false, loaded: false};
 function matchCat(campaignCat, targetCat) {
   if (!targetCat || targetCat === "All") return true;
   const c = (campaignCat || "").toLowerCase().trim(), t = targetCat.toLowerCase().trim();
@@ -3725,7 +3725,7 @@ async function loadWhopCampaigns(force = false) {
   try {
     const [cData, eData] = await Promise.all([api("/api/whop/campaigns"), api("/api/whop/earnings")]);
     S_whop.campaigns = cData.campaigns || [];
-    S_whop.earnings = eData || {active_campaigns: 0, total_views: 0, estimated_earnings: 0};
+    S_whop.earnings = eData || S_whop.earnings;
     S_whop.loaded = true;
   } catch (err) { console.error("Whop load error:", err); }
   finally { S_whop.loading = false; drawWhopCampaigns(); }
@@ -3744,11 +3744,14 @@ function drawWhopCampaigns() {
       <p>Browse the demo directory of example campaigns, or your own campaigns, and set up a workspace in one click.</p></div>
       <button class="btn sm" data-act="whop_refresh">${ic("arrowr")} Refresh Directory</button></div>
     <div class="whop-rules" style="border-left-color:var(--warn,#c98a00)"><b>Demo directory:</b> these campaigns are examples, not live contracts. Their budgets and rates were never confirmed by Whop, so nothing here can be earned. Add your own campaign, or a real Whop API key, to work with live campaigns.</div>
-    <div class="whop-stats">
-      <div class="whop-stat-card"><span class="whop-stat-label">Estimated Rewards</span><span class="whop-stat-val earnings">$${(e.estimated_earnings || 0).toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2})}</span><span class="sub">Based on campaign CPM rates &amp; tracked views</span></div>
-      <div class="whop-stat-card"><span class="whop-stat-label">Active Clipping Campaigns</span><span class="whop-stat-val">${e.active_campaigns || 0}</span><span class="sub">Workspaces with active reward contracts</span></div>
-      <div class="whop-stat-card"><span class="whop-stat-label">Total Clipping Views</span><span class="whop-stat-val">${(e.total_views || 0).toLocaleString()}</span><span class="sub">Aggregated across your clipped posts</span></div>
+    <div class="whop-stats" style="grid-template-columns:repeat(auto-fit,minmax(190px,1fr))">
+      <div class="whop-stat-card"><span class="whop-stat-label">Actual views</span><span class="whop-stat-val">${(e.actual_views || 0).toLocaleString()}</span><span class="sub">Reported by the platforms for posts that belong to a campaign</span></div>
+      <div class="whop-stat-card"><span class="whop-stat-label">Estimated rewards</span><span class="whop-stat-val earnings">$${(e.estimated_rewards || 0).toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2})}</span><span class="sub">An estimate: attributed views x the campaign's own rate. Not paid</span></div>
+      <div class="whop-stat-card"><span class="whop-stat-label">Confirmed rewards</span><span class="whop-stat-val">$${(e.confirmed_rewards || 0).toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2})}</span><span class="sub">Confirmed by a statement or transaction reference</span></div>
+      <div class="whop-stat-card"><span class="whop-stat-label">Paid earnings</span><span class="whop-stat-val">$${(e.paid_earnings || 0).toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2})}</span><span class="sub">Money received, with payment evidence</span></div>
     </div>
+    ${e.unattributed_views ? `<p class="sub">${e.unattributed_views.toLocaleString()} views are not attributed to a campaign, so they are not counted in any estimate.</p>` : ""}
+    ${e.basis ? `<p class="sub">${esc(e.basis)}</p>` : ""}
     <div class="whop-filter-bar"><div class="whop-categories">${cats.map(c => `<button type="button" class="whop-cat-btn ${(!S_whop.category && c === "All") || S_whop.category === c ? "active" : ""}" data-act="whop_cat" data-c="${c}">${c}</button>`).join("")}</div>
       <input type="text" class="whop-search" id="whopSearchInput" placeholder="Search creators, games or brands…" value="${esc(S_whop.query)}"></div>
     ${S_whop.loading && !S_whop.loaded ? `<div style="text-align:center;padding:48px 0;color:var(--dim)"><p>Loading the campaign directory…</p></div>`
@@ -5106,7 +5109,7 @@ function drawOverview() {
     <div class="home-grid">
       <div class="card"><div class="card-head"><div><h2>Activity</h2><p class="sub">Last 14 days</p></div>
           <div class="kpis"><div class="kpi"><b>${d14("clips")}</b><span>Clips made</span></div><div class="kpi"><b>${d14("posted")}</b><span>Posted</span></div>
-            <div class="kpi"><b>${sum("views").toLocaleString()}</b><span>Views</span></div><div class="kpi"><b>$${sum("earnings").toFixed(2)}</b><span>Est. earnings</span></div></div></div>
+            <div class="kpi"><b>${sum("views").toLocaleString()}</b><span>Views</span></div><div class="kpi"><b>$${sum("estimated_rewards").toFixed(2)}</b><span>Est. rewards</span></div></div></div>
         <div class="legend"><span><i style="background:var(--brand)"></i>Clips made</span><span><i style="background:var(--brand-ink)"></i>Posted</span></div>
         ${barChart(o.daily || [])}</div>
       ${aiCard()}
@@ -5114,8 +5117,8 @@ function drawOverview() {
     ${steps.length ? `<div class="card"><div class="card-head"><div><h2>Next steps</h2></div></div>
       <div class="steps across">${steps.map((x, i) => `<button class="step" data-act="step" data-to="${esc(x[2])}"><span class="n">${i + 1}</span><span><b>${esc(x[0])}</b><span class="d">${esc(x[1])}</span></span>${ic("arrowr")}</button>`).join("")}</div></div>` : ""}
     <div class="card"><div class="card-head"><div><h2>Streamers</h2></div></div>
-      ${o.creators.length ? `<div class="scroll"><table><tr><th>Streamer</th><th>Status</th><th>Auto-post</th><th class="num">Clips today</th><th class="num">Posted today</th><th class="num">Waiting</th><th class="num">Failed</th><th class="num">Views</th><th class="num">Est. $</th></tr>
-      ${o.creators.map(r => `<tr><td><a class="lnk" href="#" data-act="go" data-v="c:${esc(r.id)}">${esc(r.name)}</a></td><td>${state(r)}</td><td>${r.autopost ? `<span class="pill ok">On</span>` : `<span class="pill">Off</span>`}</td><td class="num">${r.clips_today} <span class="sub">/ ${r.clips_total}</span></td><td class="num">${r.posted_today} <span class="sub">/ ${r.posted_total}</span></td><td class="num">${r.queued}</td><td class="num">${r.failed}</td><td class="num">${r.views.toLocaleString()}</td><td class="num">${r.earnings.toFixed(2)}</td></tr>`).join("")}</table></div>`
+      ${o.creators.length ? `<div class="scroll"><table><tr><th>Streamer</th><th>Status</th><th>Auto-post</th><th class="num">Clips today</th><th class="num">Posted today</th><th class="num">Waiting</th><th class="num">Failed</th><th class="num">Views</th><th class="num">Est. rewards $</th></tr>
+      ${o.creators.map(r => `<tr><td><a class="lnk" href="#" data-act="go" data-v="c:${esc(r.id)}">${esc(r.name)}</a></td><td>${state(r)}</td><td>${r.autopost ? `<span class="pill ok">On</span>` : `<span class="pill">Off</span>`}</td><td class="num">${r.clips_today} <span class="sub">/ ${r.clips_total}</span></td><td class="num">${r.posted_today} <span class="sub">/ ${r.posted_total}</span></td><td class="num">${r.queued}</td><td class="num">${r.failed}</td><td class="num">${r.views.toLocaleString()}</td><td class="num">${r.estimated_rewards.toFixed(2)}</td></tr>`).join("")}</table></div>`
       : `<div class="empty"><img src="/brand/favicon.svg" alt=""><b>No streamers yet</b>Add one to give each streamer their own workspace.</div>`}</div>
     <div class="card"${postSoon() ? " hidden" : ""}><div class="card-head"><div><h2>Post queue</h2><p class="sub">${o.paused ? "Paused. Recording and clipping carry on; nothing is posted." : "Queued clips go out at their scheduled time."}</p></div>
         <button class="btn ${o.paused ? "primary" : ""}" data-act="pause">${ic(o.paused ? "play" : "pause")}${o.paused ? "Resume posting" : "Pause all posting"}</button></div>

@@ -23,6 +23,21 @@ def _mine() -> list:
 OPEN = ("scheduled", "posting")
 
 
+def views_by_campaign() -> dict:
+    """Views the platforms reported, per campaign, for posts that really belong to one. Nothing is inferred."""
+    out: dict = {}
+    for p in _mine():
+        key = p.get("campaign") or ""
+        if not key or p.get("status") != "posted":
+            continue
+        try:
+            v = int(p.get("views") or 0)
+        except (TypeError, ValueError):
+            v = 0
+        out[key] = out.get(key, 0) + max(0, v)
+    return out
+
+
 def _save():
     with _lock:
         tmp = _FILE.with_suffix(".tmp")
@@ -112,6 +127,7 @@ def enqueue(job, clip, account_ids, now=False, at=None, day=None, gap_min=None, 
                 continue  # never post the same clip to the same account twice
             due = time.time() if now else at if at is not None else _next_slot(aid, gap_min, cap)
             p = {"id": secrets.token_hex(8), "user": ctx.uid(), "job": job["id"], "clip": clip["id"], "creator": job["creator"],
+                 "campaign": job.get("campaign") or c.get("campaign_use") or "",
                  "account": aid, "account_name": acc["name"], "platform": acc["platform"], "status": "scheduled",
                  "due_at": due, "created": time.time(), "title": clip.get("title") or clip.get("hook") or "Clip",
                  "score": clip.get("score", 0), "tries": 0, "url": "", "remote_id": "", "error": None, "views": None,
@@ -516,6 +532,15 @@ def overview() -> dict:
         clips = [k for j in js for k in j["clips"] if k.get("status") == "done"]
         ps = [p for p in _posts if p["creator"] == c["id"]]
         views = sum(p["views"] or 0 for p in ps)
+        # an estimate only where a post belongs to a real campaign with its own rate; never views x rate for the
+        # creator's whole history (that is how invented earnings happened before)
+        from . import earnings
+        estimated = 0.0
+        for p in ps:
+            if p.get("status") == "posted" and p.get("campaign"):
+                rate = earnings.rate_for(p["campaign"])
+                if rate > 0:
+                    estimated += (p.get("views") or 0) / 1000.0 * rate
         rows.append({
             "id": c["id"], "name": c["name"],
             "state": "recording" if live.active_for(c["id"]) else "waiting" if c["auto_watch"] and c["channel"] else "idle",
@@ -524,7 +549,7 @@ def overview() -> dict:
             "posted_today": sum(1 for p in ps if p["status"] == "posted" and _day(p["posted_at"]) == today),
             "posted_total": sum(1 for p in ps if p["status"] == "posted"),
             "queued": sum(1 for p in ps if p["status"] in OPEN), "failed": sum(1 for p in ps if p["status"] == "failed"),
-            "views": views, "earnings": round(views / 1000 * c["rate_per_1k"], 2)})
+            "views": views, "estimated_rewards": round(estimated, 2)})
     names = {c["id"]: c["name"] for c in all_cs}
     queue = sorted((p for p in _posts if p["status"] in OPEN), key=lambda p: p["due_at"])
     done = sorted((p for p in _posts if p["status"] in ("posted", "failed")), key=lambda p: -(p.get("posted_at") or p["due_at"]))[:15]

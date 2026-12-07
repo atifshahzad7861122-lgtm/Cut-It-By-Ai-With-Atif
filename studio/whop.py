@@ -607,24 +607,10 @@ def start_clipping_campaign(cid: str, user: str = None) -> dict:
 
 
 def earnings_summary(user: str = None) -> dict:
-    """Calculates total potential & verified earnings based on campaign CPM and views."""
-    uid = user or ctx.uid()
-    with ctx.as_user(uid):
-        all_crs = creators.all_creators()
-        total_views = 0
-        total_earnings = 0.0
-        active_campaigns = 0
-        
-        for c in all_crs:
-            rate = float(c.get("rate_per_1k") or 0.0)
-            views = int(c.get("total_views") or 0)
-            if rate > 0:
-                active_campaigns += 1
-                total_views += views
-                total_earnings += (views / 1000.0) * rate
-                
-        return {
-            "active_campaigns": active_campaigns,
-            "total_views": total_views,
-            "estimated_earnings": round(total_earnings, 2),
-        }
+    """The four separate numbers (views, estimated, confirmed, paid) from studio.earnings.
+
+    It no longer reads `creator.total_views`: that field was never filled by anything in production and turning it
+    into money is how invented earnings appeared on the page.
+    """
+    from . import earnings
+    return earnings.summary(user)

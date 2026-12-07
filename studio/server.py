@@ -27,7 +27,7 @@ from . import campaigns, discover
 from . import account, load, shortcut, updates
 from . import (accounts, ai, alerts, auth, brain, brands, config, creators, ctx, curation, db,
                facecam_detect, jobs, layouts, live, media, posting, profiles, render, safe,
-               styling, subtitles, templates, transcribe, usage, whop)
+               styling, subtitles, templates, transcribe, usage, whop, earnings)
 
 from . import tools as _tools  # noqa: E402
 
@@ -2441,6 +2441,46 @@ def start_whop_clipping(cid: str):
 @app.get("/api/whop/earnings")
 def get_whop_earnings():
     return whop.earnings_summary(user=ctx.uid())
+
+
+@app.get("/api/earnings")
+def earnings_all():
+    return {"summary": whop.earnings_summary(user=ctx.uid()), "records": earnings.records()}
+
+
+@app.post("/api/earnings")
+def earnings_add(body: dict = Body(...)):
+    """An estimate by hand for a campaign that has no rate of its own."""
+    try:
+        rec = earnings.add("estimated", str(body.get("campaign_id") or ""), body.get("amount"),
+                           body.get("currency") or "USD", str(body.get("creator_id") or ""),
+                           str(body.get("account_id") or ""), note=str(body.get("note") or ""))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    ctx.bump()
+    return {"ok": True, "record": rec, "summary": whop.earnings_summary(user=ctx.uid())}
+
+
+@app.post("/api/earnings/{rid}/confirm")
+def earnings_confirm(rid: str, body: dict = Body(...)):
+    try:
+        rec = earnings.confirm(rid, body.get("reference"), body.get("date"), body.get("amount"),
+                              body.get("currency"), str(body.get("file") or ""))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    ctx.bump()
+    return {"ok": True, "record": rec, "summary": whop.earnings_summary(user=ctx.uid())}
+
+
+@app.post("/api/earnings/{rid}/paid")
+def earnings_paid(rid: str, body: dict = Body(...)):
+    try:
+        rec = earnings.pay(rid, body.get("reference"), body.get("date"), body.get("amount"),
+                           body.get("currency"), str(body.get("file") or ""))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    ctx.bump()
+    return {"ok": True, "record": rec, "summary": whop.earnings_summary(user=ctx.uid())}
 
 
 @app.post("/api/whop/settings")
