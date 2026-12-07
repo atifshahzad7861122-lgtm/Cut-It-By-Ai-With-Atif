@@ -5,7 +5,9 @@ from urllib.parse import parse_qs, urlparse
 os.environ["PEAKCUT_DATA"] = tempfile.mkdtemp(prefix="pc-connect-")
 os.environ.update(DATABASE_URL="", PEAKCUT_ACCOUNTS="1", PEAKCUT_PUBLIC_URL="https://clips.example.com", PEAKCUT_VERIFY_EMAIL="0",
                   GOOGLE_CLIENT_ID="", GOOGLE_CLIENT_SECRET="", GOOGLE_CLIENT_FILE="", PEAKCUT_IG_APP_ID="", PEAKCUT_IG_APP_SECRET="",
-                  PEAKCUT_TIKTOK_CLIENT_KEY="", PEAKCUT_TIKTOK_CLIENT_SECRET="")
+                  PEAKCUT_TIKTOK_CLIENT_KEY="", PEAKCUT_TIKTOK_CLIENT_SECRET="",
+                  # test-only key: throwaway tokens must not depend on this computer's key store
+                  PEAKCUT_TOKEN_KEY="MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA=")
 sys.path.insert(0, ".")
 from pathlib import Path
 import sqlalchemy as sa
@@ -152,6 +154,8 @@ accs = {x["platform"]: x for x in b.get("/api/accounts").json()}
 check("all three accounts are listed with their names", (accs["youtube"]["name"], accs["instagram"]["name"], accs["tiktok"]["name"]),
       ("My Channel", "@clipper", "@streamerclips"))
 check("tokens never reach the page", any(t in b.get("/api/accounts").text for t in ("ig-long", "tt-access", "yt-refresh")), False)
+check("...and neither does any ciphertext or token field name",
+      any(s in b.get("/api/accounts").text for s in ("fernet:", "refresh_token", "access_token")), False)
 check("someone else's accounts are not mine", a.get("/api/accounts").json(), [])
 r = b.get("/oauth/tiktok/callback", params={"code": "x", "state": "made-up"})
 check("a made-up return is refused", "connect_error" in r.headers["location"])

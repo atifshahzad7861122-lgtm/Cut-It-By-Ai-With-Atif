@@ -101,6 +101,11 @@ def _startup():
     if not transcribe.REMOTE and config.env("PEAKCUT_FETCH_MODEL", "1") != "0":     # the speech model: fetched now, in the background, if it was never downloaded
         from . import fetch_model
         threading.Thread(target=lambda: _quiet(fetch_model.ensure), daemon=True).start()
+    try:
+        accounts.migrate_tokens()          # encrypt any old plain-text tokens before anything can post
+    except Exception as e:  # noqa: BLE001 - a locked or missing key must not stop clips being made
+        print(f"\n  Saved sign-ins could not be unlocked: {e}\n  Connect the accounts again, or restore the token key (see"
+              " docs/audit/ENCRYPTION_DESIGN_P1_4.md).\n", flush=True)
     jobs.start()
     live.start()
     posting.start()
@@ -128,6 +133,10 @@ class Gate:
             resp = RedirectResponse(redirect, 303, headers=no_keep) if redirect else JSONResponse({"detail": msg}, status, headers=no_keep)
             await resp(scope, receive, send)
 
+        # No agent may use the owner's browser session or read raw credentials. Until scoped service tokens exist,
+        # anything presenting itself as an agent is refused unless the owner has explicitly allowed it.
+        if not config.AGENT_ACCESS and (req.headers.get("x-agent-token") or req.headers.get("x-peakcut-agent")):
+            return await deny(403, "Agent access is off. The owner can turn it on for a later phase.")
         if method not in ("GET", "HEAD", "OPTIONS"):
             if not _from_here(req):
                 return await deny(403, "Cross-site requests are not allowed.")

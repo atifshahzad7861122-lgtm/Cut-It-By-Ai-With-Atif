@@ -8,6 +8,7 @@ import base64
 import hashlib
 import hmac
 import json
+import os
 import re
 import secrets
 import threading
@@ -17,9 +18,11 @@ from urllib.parse import urlencode
 
 import httpx
 
-from . import config, ctx
+from . import config, crypto, ctx
 
 _lock = threading.RLock()
+# the values that must never be written in the clear: sign-ins for the platforms, and the server's app secrets
+TOKEN_FIELDS = ("refresh_token", "access_token", "token")
 _states: dict = {}   # one-time values for the connect redirects: state -> (user id, when, platform)
 
 SECRET_KEYS = ("discord_webhook", "telegram_token")
@@ -42,29 +45,216 @@ def _dir() -> Path:
     return d
 
 
+def _atomic_write(path: Path, data: bytes) -> None:
+    """Write a file so a crash leaves either the old one or the new one, never half of each."""
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.{secrets.token_hex(4)}.tmp")
+    try:
+        with tmp.open("wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        try:
+            tmp.chmod(0o600)
+        except OSError:
+            pass
+        tmp.replace(path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def _backup(path: Path, raw: bytes) -> Path:
+    """A recovery copy of the file **encrypted with the same key**. There is never a readable copy of tokens."""
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    out = path.with_name(f"{path.name}.bak-{stamp}.enc")
+    _atomic_write(out, crypto.backup_bytes(raw))
+    return out
+
+
+def _plain_secrets(items) -> bool:
+    for a in items if isinstance(items, list) else []:
+        if isinstance(a, dict):
+            for k in TOKEN_FIELDS:
+                v = a.get(k)
+                if isinstance(v, str) and v and not crypto.is_encrypted(v):
+                    return True
+    return False
+
+
+def _seal_account(acc: dict) -> dict:
+    """The account as it is written to disk: tokens encrypted, the key id stamped beside them."""
+    out = dict(acc)
+    for k in TOKEN_FIELDS:
+        v = out.get(k)
+        if isinstance(v, str) and v and not crypto.is_encrypted(v):
+            out[k] = crypto.encrypt_text(v)
+    if any(crypto.is_encrypted(out.get(k)) for k in TOKEN_FIELDS):
+        out["_crypto"] = {"v": 1, "alg": "fernet", "kid": crypto.key_info(create=True)["kid"]}
+    return out
+
+
+def _open_account(acc: dict) -> dict:
+    """The account as the app uses it: tokens decrypted. A damaged value raises; it is never used as it is."""
+    out = dict(acc)
+    out.pop("_crypto", None)
+    for k in TOKEN_FIELDS:
+        v = out.get(k)
+        if crypto.is_encrypted(v):
+            out[k] = crypto.decrypt_text(v)
+    return out
+
+
+def _seal_settings(data: dict) -> dict:
+    """Notification credentials (a Discord webhook holds its own token, a Telegram bot token is a credential) are
+    encrypted too, with the same key as the platform sign-ins."""
+    out = dict(data)
+    for k in SECRET_KEYS:
+        v = out.get(k)
+        if isinstance(v, str) and v and not crypto.is_encrypted(v):
+            out[k] = crypto.encrypt_text(v)
+    return out
+
+
+def _open_settings(data: dict) -> dict:
+    out = dict(data)
+    for k in SECRET_KEYS:
+        v = out.get(k)
+        if crypto.is_encrypted(v):
+            out[k] = crypto.decrypt_text(v)
+    return out
+
+
+def _read_accounts_raw() -> list:
+    f = _dir() / "accounts.json"
+    if not f.exists():
+        return []
+    try:
+        data = json.loads(f.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    return data if isinstance(data, list) else []
+
+
+def _migrate_accounts_file(f: Path, items: list) -> list:
+    """Encrypt one old plain-text accounts.json once, after backing it up encrypted and verifying the result."""
+    raw = f.read_bytes() if f.exists() else json.dumps(items).encode()
+    sealed = [_seal_account(a) for a in items if isinstance(a, dict)]
+    for a in sealed:                        # verify before the original is replaced
+        _open_account(a)
+    _backup(f, raw)
+    _atomic_write(f, json.dumps(sealed, indent=1).encode())
+    back = json.loads(f.read_text(encoding="utf-8"))
+    for a in back:                          # verify the file that is now on disk
+        _open_account(a)
+    return back
+
+
+def _migrate_accounts(items: list) -> list:
+    return _migrate_accounts_file(_dir() / "accounts.json", items)
+
+
 def _read(name, default):
     f = _dir() / name
     if not f.exists():
         return default
     try:
-        return json.loads(f.read_text(encoding="utf-8"))
-    except ValueError:
+        data = json.loads(f.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
         return default
+    if name == "settings.json":
+        return _open_settings(data) if isinstance(data, dict) else default
+    if name != "accounts.json":
+        return data
+    if not isinstance(data, list):
+        return default
+    if _plain_secrets(data):
+        with _lock:
+            data = _read_accounts_raw()
+            if _plain_secrets(data):
+                data = _migrate_accounts(data)
+    return [_open_account(a) for a in data if isinstance(a, dict)]
 
 
 def _write(name, data):
     with _lock:
         d = _dir()
+        payload = data
+        if name == "accounts.json":
+            payload = [_seal_account(a) for a in data]
+        elif name == "settings.json":
+            payload = _seal_settings(data)
+        text = json.dumps(payload, indent=1)
         tmp = d / (name + ".tmp")
-        tmp.write_text(json.dumps(data, indent=1), encoding="utf-8")
+        with tmp.open("w", encoding="utf-8") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
         try:
-            tmp.chmod(0o600)                 # these hold posting tokens: readable by the app only
+            tmp.chmod(0o600)                 # readable by the app only (Windows ignores this, hence encryption)
         except OSError:
             pass
         tmp.replace(d / name)
         if name == "settings.json":
             _settings_mem[ctx.uid()] = {**SETTING_DEFAULTS, **data}
     ctx.bump()
+
+
+def encrypted_values_exist() -> bool:
+    """Is there already encrypted data that a new key must not silently replace? Runs without a signed-in user
+    (it is called while the key is being resolved, including at start), so it reads the files directly."""
+    try:
+        for f in config.USERS_DIR.glob("*/accounts/accounts.json"):
+            try:
+                items = json.loads(f.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if any(crypto.is_encrypted(a.get(k)) for a in items if isinstance(a, dict) for k in TOKEN_FIELDS):
+                return True
+    except OSError:
+        pass
+    try:
+        return any(crypto.is_encrypted((v or {}).get("secret")) for v in _apps_raw().values() if isinstance(v, dict))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def migrate_tokens() -> dict:
+    """Encrypt anything still in plain text, for every account, at start, before posting begins. Runs outside a
+    signed-in context (the server has no user yet), so it walks the users folder rather than using ctx.uid()."""
+    moved = 0
+    with _lock:
+        for f in sorted(config.USERS_DIR.glob("*/accounts/accounts.json")):
+            try:
+                items = json.loads(f.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if isinstance(items, list) and _plain_secrets(items):
+                _migrate_accounts_file(f, items)
+                moved += 1
+        _apps_saved()                      # migrates the server's app secrets too
+        for sf in sorted(config.USERS_DIR.glob("*/accounts/settings.json")):
+            try:
+                raw = json.loads(sf.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if isinstance(raw, dict) and any(isinstance(raw.get(k), str) and raw.get(k) and not crypto.is_encrypted(raw[k])
+                                             for k in SECRET_KEYS):
+                sealed = _seal_settings(raw)
+                for k in SECRET_KEYS:
+                    if crypto.is_encrypted(sealed.get(k)):
+                        crypto.decrypt_text(sealed[k])
+                _backup(sf, sf.read_bytes())
+                _atomic_write(sf, json.dumps(sealed, indent=1).encode())
+        return {"accounts_migrated": moved}
+
+
+def _token_field(acc: dict, name: str) -> str:
+    """The one place a token is read. Everything else sees account metadata only."""
+    v = (acc or {}).get(name)
+    if crypto.is_encrypted(v):
+        return crypto.decrypt_text(v)
+    if isinstance(v, str) and v:
+        return v
+    raise crypto.TokenCryptoError("That account needs to be connected again.")
 
 
 # ------------------------------------------------------------------ the server's apps with each platform
@@ -80,6 +270,53 @@ def _apps_file() -> Path:
     return config.DATA_DIR / "apps.json"
 
 
+def _apps_raw() -> dict:
+    f = _apps_file()
+    try:
+        data = json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _apps_plain(data: dict) -> bool:
+    return any(isinstance(v, dict) and isinstance(v.get("secret"), str) and v["secret"]
+               and not crypto.is_encrypted(v["secret"]) for v in data.values())
+
+
+def _open_apps(data: dict) -> dict:
+    out = {}
+    for name, v in data.items():
+        v = dict(v) if isinstance(v, dict) else v
+        if isinstance(v, dict) and crypto.is_encrypted(v.get("secret")):
+            v["secret"] = crypto.decrypt_text(v["secret"])
+        out[name] = v
+    return out
+
+
+def _seal_apps(data: dict) -> dict:
+    out = {}
+    for name, v in data.items():
+        v = dict(v) if isinstance(v, dict) else v
+        if isinstance(v, dict) and isinstance(v.get("secret"), str) and v["secret"] and not crypto.is_encrypted(v["secret"]):
+            v["secret"] = crypto.encrypt_text(v["secret"])
+        if isinstance(v, dict) and crypto.is_encrypted(v.get("secret")):
+            v["_crypto"] = {"v": 1, "alg": "fernet", "kid": crypto.key_info(create=True)["kid"]}
+        out[name] = v
+    return out
+
+
+def _migrate_apps(data: dict, f: Path) -> dict:
+    raw = f.read_bytes() if f.exists() else json.dumps(data).encode()
+    sealed = _seal_apps(data)
+    for v in sealed.values():                   # verify before replacing
+        if isinstance(v, dict) and crypto.is_encrypted(v.get("secret")):
+            crypto.decrypt_text(v["secret"])
+    _backup(f, raw)
+    _atomic_write(f, json.dumps(sealed).encode())
+    return _open_apps(sealed)
+
+
 def _apps_saved() -> dict:
     f = _apps_file()
     try:
@@ -87,11 +324,17 @@ def _apps_saved() -> dict:
     except OSError:
         at = 0
     if _apps_seen["at"] != at:
-        try:
-            data = json.loads(f.read_text(encoding="utf-8")) if at else {}
-        except (OSError, ValueError):
-            data = {}
-        _apps_seen.update(at=at, data=data if isinstance(data, dict) else {})
+        data = _apps_raw()
+        if _apps_plain(data):
+            with _lock:
+                data = _migrate_apps(data, f)
+            try:
+                at = f.stat().st_mtime_ns
+            except OSError:
+                at = 0
+        else:
+            data = _open_apps(data)
+        _apps_seen.update(at=at, data=data)
     return _apps_seen["data"]
 
 
@@ -164,13 +407,7 @@ def save_app(platform: str, cid: str, secret: str, config_id=None, opened=None) 
         was_open = (_apps_saved().get(name) or {}).get("open", True)
         data[name] = {"id": cid, "secret": secret, "open": bool(opened) if opened is not None else was_open,
                       **({"config": cfg} if cfg and platform == "instagram" else {})}
-        tmp = _apps_file().with_suffix(".tmp")
-        tmp.write_text(json.dumps(data), encoding="utf-8")
-        try:
-            tmp.chmod(0o600)
-        except OSError:
-            pass
-        tmp.replace(_apps_file())
+        _atomic_write(_apps_file(), json.dumps(_seal_apps(data)).encode())
         _apps_seen["at"] = None
     return apps_public()
 
@@ -356,15 +593,15 @@ def _youtube_finish(code: str) -> dict:
 
 def _yt_token(acc) -> str:
     if acc.get("expires", 0) > time.time():
-        return acc["access_token"]
+        return _token_field(acc, "access_token")
     cid, secret = app_keys("google")
     tok = _check(httpx.post("https://oauth2.googleapis.com/token", data={
         "client_id": cid, "client_secret": secret,
-        "refresh_token": acc["refresh_token"], "grant_type": "refresh_token"}, timeout=30),
+        "refresh_token": _token_field(acc, "refresh_token"), "grant_type": "refresh_token"}, timeout=30),
         "Refreshing the YouTube sign-in").json()
     acc.update(access_token=tok["access_token"], expires=time.time() + tok.get("expires_in", 3600) - 60)
     _put(acc)
-    return acc["access_token"]
+    return tok["access_token"]
 
 
 def youtube_upload(acc, path: Path, title: str, description: str, tags: list, privacy: str):
@@ -578,7 +815,7 @@ def forget_facebook_user(fb_user: str) -> int:
         keep = [a for a in items if not (a.get("platform") == "instagram" and a.get("fb_user") == fb_user)]
         if len(keep) != len(items):
             with _lock:
-                f.write_text(json.dumps(keep, indent=1), encoding="utf-8")
+                _atomic_write(f, json.dumps([_seal_account(a) for a in keep], indent=1).encode())
             n += len(items) - len(keep)
     return n
 
@@ -624,20 +861,20 @@ def _ig_token(acc) -> str:
     if acc.get("api") == "facebook":
         if time.time() - acc.get("token_time", 0) > 7 * 86400:      # renewed weekly, so it never lapses while PeakCut is used
             try:
-                acc.update(token=_fb_long(acc["token"]), token_time=time.time())
+                acc.update(token=_fb_long(_token_field(acc, "token")), token_time=time.time())
                 _put(acc)
             except Exception:  # noqa: BLE001 - keep using the current token until it truly expires
                 pass
-        return acc["token"]
+        return _token_field(acc, "token")
     if time.time() - acc.get("token_time", 0) > 7 * 86400:  # tokens last 60 days; refresh weekly
         try:
             r = _check(httpx.get(f"{IG}/refresh_access_token", params={"grant_type": "ig_refresh_token"},
-                                 headers={"Authorization": f"Bearer {acc['token']}"}, timeout=30), "Refreshing").json()
+                                 headers={"Authorization": f"Bearer {_token_field(acc, 'token')}"}, timeout=30), "Refreshing").json()
             acc.update(token=r["access_token"], token_time=time.time())
             _put(acc)
         except Exception:  # noqa: BLE001 - keep using the current token until it truly expires
             pass
-    return acc["token"]
+    return _token_field(acc, "token")
 
 
 def instagram_upload(acc, path: Path, caption: str, job_id: str = ""):
@@ -730,13 +967,13 @@ def _tiktok_finish(code: str) -> dict:
 
 def _tt_token(acc) -> str:
     if acc.get("expires", 0) > time.time():
-        return acc["access_token"]
-    tok = _tt_tokens({"grant_type": "refresh_token", "refresh_token": acc["refresh_token"]})
+        return _token_field(acc, "access_token")
+    tok = _tt_tokens({"grant_type": "refresh_token", "refresh_token": _token_field(acc, "refresh_token")})
     # every refresh hands out a new refresh token and retires the old one: keep the new one straight away
-    acc.update(access_token=tok["access_token"], refresh_token=tok.get("refresh_token", acc["refresh_token"]),
+    acc.update(access_token=tok["access_token"], refresh_token=tok.get("refresh_token", _token_field(acc, "refresh_token")),
                expires=time.time() + int(tok.get("expires_in", 7200)) - 120)
     _put(acc)
-    return acc["access_token"]
+    return tok["access_token"]
 
 
 def _tt_post(acc, path_, body, what):

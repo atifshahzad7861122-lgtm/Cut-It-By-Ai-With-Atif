@@ -182,6 +182,12 @@ SESSION_DAYS = int(env("PEAKCUT_SESSION_DAYS", "30"))
 # on your own computer. On a server that other people can reach, set PEAKCUT_ACCOUNTS=1: everyone then signs up
 # and signs in, and each person only sees their own videos.
 ACCOUNTS = env("PEAKCUT_ACCOUNTS", "0") == "1"
+# Agents (a later phase) get a scoped service token, never the owner's sign-in. Until that exists, anything
+# claiming to be an agent is refused: PEAKCUT_AGENT_ACCESS=1 is the owner's explicit opt-in.
+AGENT_ACCESS = env("PEAKCUT_AGENT_ACCESS", "0") == "1"
+# How much room PeakCut must always leave free on the disk it saves to (GB). The usable allowance is worked
+# out from this and the drive's real free space; it is never a fixed 40 GB.
+STORAGE_RESERVE_GB = float(env("PEAKCUT_STORAGE_RESERVE_GB", "15"))
 # The two buttons along the top of the dashboard: the project's code, and where to follow its maker (feedback goes
 # there too). Set either to an empty value to hide that button, or point them at your own pages in a fork.
 REPO_URL = env("PEAKCUT_REPO_URL", "https://github.com/atifshahzad7861122-lgtm/Cut-It-By-Ai-With-Atif").strip()

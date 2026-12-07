@@ -148,7 +148,9 @@ check("sign-in stays off by default", (r.stdout.splitlines() or ["", ""])[-1], "
 
 # ---------------------------------------------------------------- start it, as after git pull
 env.update(PEAKCUT_DATA=str(data), PEAKCUT_PORT=str(PORT), PEAKCUT_HOST="127.0.0.1", PEAKCUT_AUTO_RELOAD="0", PEAKCUT_FETCH_MODEL="0",
-           PEAKCUT_UPDATE_CHECK="0", PYTHONUNBUFFERED="1", GOOGLE_CLIENT_ID="", GOOGLE_CLIENT_SECRET="", GOOGLE_CLIENT_FILE="")
+           PEAKCUT_UPDATE_CHECK="0", PYTHONUNBUFFERED="1", GOOGLE_CLIENT_ID="", GOOGLE_CLIENT_SECRET="", GOOGLE_CLIENT_FILE="",
+           # test-only key: the throwaway data folder's tokens must not depend on this computer's key store
+           PEAKCUT_TOKEN_KEY="MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA=")
 log = top / "server.log"
 out = log.open("w", encoding="utf-8")
 server = subprocess.Popen([sys.executable, "-m", "studio.server"], cwd=ROOT, env=env, stdout=out, stderr=subprocess.STDOUT)
@@ -267,7 +269,9 @@ check("no database row was lost", counts, lambda c: c["users"] == 1 and c["email
 check("the old tables are all still there, and new ones were added beside them", (sorted({"users", "sessions", "usage", "email_ok", "email_tokens",
       "feedback", "notices", "admin_log"} - tables), len(tables) >= 8), ([], True))
 check("the AI settings file is unchanged", json.loads((data / "ai.json").read_text(encoding="utf-8"))["key"], "sk-old-test-key-1234567890")
-check("the connected account is unchanged", json.loads((udir / "accounts" / "accounts.json").read_text(encoding="utf-8"))[0]["refresh_token"], "old-refresh-token")
+saved = json.loads((udir / "accounts" / "accounts.json").read_text(encoding="utf-8"))[0]
+check("the connected account is still there, and its token is now encrypted on disk",
+      (saved["refresh_token"].startswith("fernet:v1:"), "old-refresh-token" in json.dumps(saved)), (True, False))
 check("the whole video is kept (nothing is tidied away unless switched on)", src.is_file())
 
 if fails:

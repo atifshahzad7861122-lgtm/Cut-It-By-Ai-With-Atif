@@ -57,6 +57,10 @@ for who, c in (("anon", anon), ("user", a)):
            c.delete("/api/speech/ar", headers=ORIGIN).status_code), (404, 404, 404) if who == "user" else (401, 401, 401))
 check("anon /app -> login", anon.get("/app").status_code, 303)
 check("anon /api/status -> 401", anon.get("/api/status").status_code, 401)
+for hdr in ({"X-Agent-Token": "anything"}, {"X-PeakCut-Agent": "anything"}):
+    check(f"an agent header is refused ({next(iter(hdr))})", a.get("/api/status", headers=hdr).status_code, 403)
+check("no token or ciphertext is ever in the account list",
+      any(s in a.get("/api/accounts").text for s in ("fernet:", "refresh_token", "access_token")), False)
 
 # ---- a user cannot give themselves a role
 a.put("/api/settings", json={"is_admin": True, "role": "admin"}, headers=ORIGIN)

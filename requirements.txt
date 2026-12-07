@@ -1,3 +1,6 @@
+# Encrypts saved sign-ins and the server's app secrets (Fernet); the key itself is kept by Windows DPAPI or
+# supplied from outside on Linux/Docker.
+cryptography>=43
 fastapi==0.162.5
 httpx==0.28.1
 numpy>=2.2.6
