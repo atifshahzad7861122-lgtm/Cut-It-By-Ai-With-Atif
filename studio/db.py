@@ -18,6 +18,10 @@ if _SQLITE:
         # WAL: people reading are never held up by someone writing. NORMAL: safe against crashes of the app,
         # without waiting for the disk on every single write.
         cur = conn.cursor()
+        # Foreign keys are off by default in SQLite: without this, deleting a user leaves their sessions, email
+        # links and notices behind. This listener is registered only when the database really is SQLite, so
+        # PostgreSQL never receives a SQLite PRAGMA.
+        cur.execute("PRAGMA foreign_keys=ON")
         cur.execute("PRAGMA journal_mode=WAL")
         cur.execute("PRAGMA synchronous=NORMAL")
         cur.execute("PRAGMA busy_timeout=30000")

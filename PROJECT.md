@@ -21,7 +21,7 @@ Cut it by Ai With Atif is an AI-powered automated video clipping, transcription,
 ## Feature Inventory
 | # | Feature / Remediation Item | Description | Milestone | Source |
 |---|-----------------------------|-------------|-----------|--------|
-| 1 | SQLite Foreign Keys Enforcement | Run `PRAGMA foreign_keys = ON;` in `_fast_sqlite` connection listener (`studio/db.py`) | M1 | Survey (Explorer 1) |
+| 1 | SQLite Foreign Keys Enforcement | `PRAGMA foreign_keys = ON;` in the SQLite-only `_fast_sqlite` listener (`studio/db.py`), with cascade/orphan tests and `tools/audit_orphans.py` | M1 | **Done (Phase 1 P1.5)** |
 | 2 | PostgreSQL Psycopg3 URL Handling | Normalize `postgresql://` and `postgres://` connection strings to `postgresql+psycopg://` in `studio/config.py` | M1 | Survey (Explorer 1) |
 | 3 | Upload File Move Exception Handling | Wrap file move in `studio/server.py:create_from_file` in `try...except OSError` to clean up orphaned job directory on disk error | M1 | Survey (Explorer 1) |
 | 4 | FastAPI Lifespan Modernization | Migrate deprecated `@app.on_event("startup")` handlers to `@asynccontextmanager async def lifespan(app: FastAPI)` | M1 | Survey (Explorer 1) |
