@@ -1,6 +1,9 @@
 """Post queue: decides when each finished clip goes to which account, posts it, and tracks views."""
+import atexit
 import math
+import os
 import secrets
+import socket
 import threading
 import time
 from pathlib import Path
@@ -15,6 +18,12 @@ try:
     _posts: list = json.loads(_FILE.read_text(encoding="utf-8")) if _FILE.exists() else []
 except ValueError:
     _posts = []
+
+# One process owns the queue at a time. The lock holds its pid, this computer's name, and a nonce that only that
+# process knows: a second copy of PeakCut can read posts but must never write them (until now both could, and the
+# last one to save silently erased the other's work).
+_owned_nonce = None
+_loop_ok = True
 
 
 def _mine() -> list:
@@ -38,8 +47,158 @@ def views_by_campaign() -> dict:
     return out
 
 
+def _lock_path() -> Path:
+    return config.DATA_DIR / "posts.lock"
+
+
+def _host() -> str:
+    return socket.gethostname()
+
+
+def _windows_pid_listed(pid: int) -> bool:
+    """Is the process id in Windows' own process list? Used when it cannot be opened (another account, or a
+    handle that will not open). If the list cannot be read either, say "alive": a lock is never taken over on a
+    guess."""
+    import ctypes
+    from ctypes import wintypes
+
+    class ENTRY(ctypes.Structure):
+        _fields_ = [("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD), ("th32ProcessID", wintypes.DWORD),
+                    ("th32DefaultHeapID", ctypes.c_void_p), ("th32ModuleID", wintypes.DWORD),
+                    ("cntThreads", wintypes.DWORD), ("th32ParentProcessID", wintypes.DWORD),
+                    ("pcPriClassBase", ctypes.c_long), ("dwFlags", wintypes.DWORD),
+                    ("szExeFile", wintypes.WCHAR * 260)]
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    kernel32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+    kernel32.Process32FirstW.argtypes = [wintypes.HANDLE, ctypes.POINTER(ENTRY)]
+    kernel32.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.POINTER(ENTRY)]
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    snap = kernel32.CreateToolhelp32Snapshot(0x2, 0)          # TH32CS_SNAPPROCESS
+    if not snap or int(snap) == -1:
+        return True                                           # cannot tell: fail closed
+    try:
+        entry = ENTRY()
+        entry.dwSize = ctypes.sizeof(ENTRY)
+        ok = kernel32.Process32FirstW(snap, ctypes.byref(entry))
+        while ok:
+            if int(entry.th32ProcessID) == int(pid):
+                return True
+            ok = kernel32.Process32NextW(snap, ctypes.byref(entry))
+        return False
+    finally:
+        kernel32.CloseHandle(snap)
+
+
+def _pid_alive(pid: int) -> bool:
+    """Is that process still running on this computer?"""
+    if pid <= 0:
+        return False
+    if pid == os.getpid():
+        return True
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+        kernel32.WaitForSingleObject.restype = wintypes.DWORD
+        handle = kernel32.OpenProcess(0x00100000, False, int(pid))          # SYNCHRONIZE
+        if handle:
+            try:
+                if kernel32.WaitForSingleObject(handle, 0) == 0x102:        # WAIT_TIMEOUT: still running
+                    return True
+            finally:
+                kernel32.CloseHandle(handle)
+            return False
+        return _windows_pid_listed(pid)                                    # access denied: look it up instead
+    try:
+        os.kill(int(pid), 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+
+
+def lock_owner() -> dict:
+    """What the lock file says, or None when there is no lock (or it cannot be read)."""
+    try:
+        data = json.loads(_lock_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def acquire_instance_lock() -> dict:
+    """Take the queue for this process, or explain why not. A lock from a dead process on this computer is taken
+    over; a lock from another computer is left alone (shared storage must fail closed, not guess)."""
+    global _owned_nonce
+    if config.env("PEAKCUT_POST_LOCK", "1") == "0":
+        return {}
+    path = _lock_path()
+    me = {"pid": os.getpid(), "host": _host(), "nonce": secrets.token_hex(16), "started_at": time.time()}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    for _ in range(2):
+        try:
+            fd = os.open(str(path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except FileExistsError:
+            cur = lock_owner()
+            if not cur or not cur.get("nonce") or not cur.get("pid"):
+                raise ValueError("The post queue is locked, and the lock cannot be read. Close any other PeakCut, "
+                                 "or delete posts.lock if you are sure nothing else is running.") from None
+            if cur.get("host") == _host() and int(cur.get("pid") or 0) == os.getpid() and cur.get("nonce") == _owned_nonce:
+                return cur                                    # already ours
+            if cur.get("host") != _host():
+                raise ValueError("The post queue is locked by another computer. Close PeakCut there first: two "
+                                 "computers must not post from the same folder.")
+            if int(cur.get("pid") or 0) != os.getpid() and _pid_alive(int(cur.get("pid") or 0)):
+                raise ValueError("Another PeakCut is already running and managing the post queue. Close it first.")
+            # same computer, that process is gone: this is a leftover lock from a crash
+            try:
+                path.unlink()
+            except OSError:
+                raise ValueError("Another PeakCut is already managing the post queue.") from None
+            continue
+        else:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(me, f)
+            _owned_nonce = me["nonce"]
+            atexit.register(release_instance_lock)
+            return me
+    raise ValueError("The post queue lock could not be taken. Try again.")
+
+
+def release_instance_lock() -> None:
+    global _owned_nonce
+    if not _owned_nonce:
+        return
+    cur = lock_owner()
+    if cur and cur.get("nonce") == _owned_nonce:
+        try:
+            _lock_path().unlink()
+        except OSError:
+            pass
+    _owned_nonce = None
+
+
+def _assert_owner() -> None:
+    """Before every write: is this still the process that owns the queue?"""
+    if not _owned_nonce:
+        return
+    cur = lock_owner()
+    if not cur or cur.get("nonce") != _owned_nonce:
+        raise ValueError("Another PeakCut process has taken over the post queue. This one will not write to it.")
+
+
 def _save():
     with _lock:
+        _assert_owner()
         tmp = _FILE.with_suffix(".tmp")
         tmp.write_text(json.dumps(_posts, indent=1), encoding="utf-8")
         tmp.replace(_FILE)
@@ -585,7 +744,16 @@ def digest_text() -> str:
 
 
 def start():
+    global _loop_ok
+    try:
+        acquire_instance_lock()
+    except ValueError as e:
+        # read-only copy: clips can still be made, but posting (and the queue's files) belong to the other process
+        _loop_ok = False
+        print(f"\n  Posting is off in this copy of PeakCut: {e}\n", flush=True)
+        return
     with _lock:
+        _assert_owner()
         for p in _posts:
             if p["status"] == "posting" and not p.get("processing"):  # interrupted mid-upload last time
                 p.update(status="failed", error="The studio closed during this upload. Check the account, then retry.")
