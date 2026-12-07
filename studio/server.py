@@ -2423,7 +2423,9 @@ def stop_all_live():
 # ---------------------------------------------------------------- whop campaigns & rewards
 @app.get("/api/whop/campaigns")
 def list_whop_campaigns(category: str = "", q: str = ""):
-    return {"campaigns": whop.list_campaigns(category=category, query=q), "settings": whop.get_settings()}
+    camps = whop.list_campaigns(category=category, query=q)
+    return {"campaigns": camps, "directory": "demo" if any(c.get("demo") for c in camps) else "live",
+            "settings": whop.public_settings()}
 
 
 @app.post("/api/whop/campaigns/{cid}/clip")
@@ -2449,7 +2451,7 @@ def update_whop_settings(body: dict = Body(...)):
     if "api_key" in body:
         clean["api_key"] = str(body["api_key"]).strip()[:120]
     whop.save_settings(clean)
-    return {"ok": True, "settings": whop.get_settings()}
+    return {"ok": True, "settings": whop.public_settings()}
 
 
 @app.post("/api/live/{jid}/stop")

@@ -3741,8 +3741,9 @@ function drawWhopCampaigns() {
   }
   box.innerHTML = `<div class="whop-wrap">
     <div class="whop-hero"><div class="whop-hero-text"><h2>${ic("bolt")} Whop Clipping Campaigns &amp; Creator Rewards</h2>
-      <p>Browse curated Whop creator reward programs and onboard a workspace in one click with auto-attribution hashtags.</p></div>
+      <p>Browse the demo directory of example campaigns, or your own campaigns, and set up a workspace in one click.</p></div>
       <button class="btn sm" data-act="whop_refresh">${ic("arrowr")} Refresh Directory</button></div>
+    <div class="whop-rules" style="border-left-color:var(--warn,#c98a00)"><b>Demo directory:</b> these campaigns are examples, not live contracts. Their budgets and rates were never confirmed by Whop, so nothing here can be earned. Add your own campaign, or a real Whop API key, to work with live campaigns.</div>
     <div class="whop-stats">
       <div class="whop-stat-card"><span class="whop-stat-label">Estimated Rewards</span><span class="whop-stat-val earnings">$${(e.estimated_earnings || 0).toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2})}</span><span class="sub">Based on campaign CPM rates &amp; tracked views</span></div>
       <div class="whop-stat-card"><span class="whop-stat-label">Active Clipping Campaigns</span><span class="whop-stat-val">${e.active_campaigns || 0}</span><span class="sub">Workspaces with active reward contracts</span></div>
@@ -3750,18 +3751,18 @@ function drawWhopCampaigns() {
     </div>
     <div class="whop-filter-bar"><div class="whop-categories">${cats.map(c => `<button type="button" class="whop-cat-btn ${(!S_whop.category && c === "All") || S_whop.category === c ? "active" : ""}" data-act="whop_cat" data-c="${c}">${c}</button>`).join("")}</div>
       <input type="text" class="whop-search" id="whopSearchInput" placeholder="Search creators, games or brands…" value="${esc(S_whop.query)}"></div>
-    ${S_whop.loading && !S_whop.loaded ? `<div style="text-align:center;padding:48px 0;color:var(--dim)"><p>Fetching active Whop campaigns directory…</p></div>`
+    ${S_whop.loading && !S_whop.loaded ? `<div style="text-align:center;padding:48px 0;color:var(--dim)"><p>Loading the campaign directory…</p></div>`
       : !filtered.length ? `<div style="text-align:center;padding:48px 0;background:var(--muted);border-radius:14px;border:1px solid var(--line)"><p style="font-size:15px;color:var(--brand-ink);margin-bottom:6px"><b>No campaigns found matching your criteria.</b></p><p class="sub">Try selecting "All" or clearing the search query.</p></div>`
       : `<div class="whop-grid">${filtered.map(c => `<div class="whop-card">
           <div class="whop-card-top"><div class="whop-creator-info"><div class="whop-avatar">${esc(ini(c.creator))}</div>
-            <div class="whop-creator-meta"><h3>${esc(c.creator)}</h3><span class="brand">${esc(c.brand)} · <span class="pill" style="font-size:10px;padding:2px 6px">${esc(c.category)}</span></span></div></div>
+            <div class="whop-creator-meta"><h3>${esc(c.creator)}</h3><span class="brand">${esc(c.brand)} · <span class="pill" style="font-size:10px;padding:2px 6px">${esc(c.category)}</span>${c.demo ? ` <span class="pill" style="font-size:10px;padding:2px 6px">Demo</span>` : ""}</span></div></div>
             <div class="whop-cpm-badge">$${Number(c.cpm || 0).toFixed(2)}<small>Per 1K Views</small></div></div>
           <div class="whop-pool-bar"><div class="whop-pool-info"><span>Reward Pool: <b>$${Number(c.remaining_pool || 0).toLocaleString()} remaining</b></span><span>Total: $${Number(c.total_budget || 0).toLocaleString()}</span></div>
             <div class="bar" style="margin:0"><i style="width:${Math.min(100, Math.round(((c.remaining_pool || 0) / Math.max(1, c.total_budget || 1)) * 100))}%"></i></div></div>
           <div class="whop-rules"><b>Guidelines:</b> ${esc(c.rules)}</div>
           <div class="whop-tags">${(c.platforms || []).map(p => `<span class="whop-tag" style="color:var(--brand-deep)">#${esc(p)}</span>`).join("")}${(c.required_tags || []).slice(0, 3).map(t => `<span class="whop-tag">#${esc(t)}</span>`).join("")}</div>
           <div class="whop-card-footer"><span class="sub">Length: ${c.min_len || 15}s - ${c.max_len || 60}s</span>
-            <button class="btn primary sm" data-act="whop_clip" data-id="${esc(c.id)}">${ic("scissors")} Clip this Campaign</button></div></div>`).join("")}</div>`}
+            ${c.demo ? `<button class="btn sm" type="button" disabled title="Demo campaigns are examples and cannot be started">Demo</button>` : `<button class="btn primary sm" data-act="whop_clip" data-id="${esc(c.id)}">${ic("scissors")} Clip this Campaign</button>`}</div></div>`).join("")}</div>`}
   </div>`;
 }
 

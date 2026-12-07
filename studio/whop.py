@@ -1,7 +1,9 @@
-"""Whop Content Rewards & Clipping Campaigns Integration.
+"""Whop Clipping Campaigns: a demo directory, and real campaigns when a Whop API key is set.
 
-Fetches active clipping campaigns from Whop and content reward networks, providing real-time CPM
-rates, streamer sources, campaign requirements, rules, and 1-click creator workspace onboarding.
+The 23 campaigns below are **examples**, kept so the page has something to show. They are not live contracts, their
+budgets and rates were never confirmed by Whop, and nothing is paid for them: every one is marked `demo` and
+`static-demo`, and starting one needs PEAKCUT_WHOP_DEMO=1 on purpose. Campaigns fetched with a real API key are
+marked `whop-api` and are never marked verified unless Whop says so.
 """
 import json
 import os
@@ -12,9 +14,9 @@ from . import config, creators, ctx
 
 WHOP_API_BASE = "https://api.whop.com/api/v2"
 
-# Curated active Whop Content Rewards & clipping campaign directory
-# Updated with verified live campaigns, CPM rates, target platforms, and source channels
-DEFAULT_CAMPAIGNS = [
+# Example campaigns for the demo directory. Kept as they were written, but clearly labelled below: not live
+# contracts, no confirmed budgets, no verified status.
+DEMO_CAMPAIGNS = [
     # ---------- Gaming & IRL
     {
         "id": "whop_adin_ross",
@@ -30,7 +32,7 @@ DEFAULT_CAMPAIGNS = [
         "rules": "Clip funny moments, wild reactions or celebrity guests. Must be 9:16 vertical with clear captions. 30s-60s length.",
         "required_tags": ["adinross", "kick", "viral", "streamer", "whop"],
         "post_footer": "Clipped from @adinross | Whop Rewards",
-        "verified": True,
+        "verified": False,
         "min_len": 30,
         "max_len": 60,
     },
@@ -48,7 +50,7 @@ DEFAULT_CAMPAIGNS = [
         "rules": "Insane energy moments, game fails, or crazy IRL interactions. Fast-paced bounce captions recommended.",
         "required_tags": ["ishowspeed", "speed", "gaming", "streammoments", "viral"],
         "post_footer": "Clipped from @IShowSpeed",
-        "verified": True,
+        "verified": False,
         "min_len": 20,
         "max_len": 60,
     },
@@ -66,7 +68,7 @@ DEFAULT_CAMPAIGNS = [
         "rules": "Top tier reactions, celebrity guest moments, comedy skits. Engaging subtitles required.",
         "required_tags": ["kaicenat", "amp", "twitch", "streamer", "viral"],
         "post_footer": "Clipped from Kai Cenat | AMP Rewards",
-        "verified": True,
+        "verified": False,
         "min_len": 25,
         "max_len": 60,
     },
@@ -84,7 +86,7 @@ DEFAULT_CAMPAIGNS = [
         "rules": "Funny tournament scream moments, mic breaks, and 1v5 clutch highlights. High energy hooks.",
         "required_tags": ["jynxzi", "r6siege", "rainbowsix", "twitchclips", "gaming"],
         "post_footer": "Clipped from @Jynxzi | Community Vault",
-        "verified": True,
+        "verified": False,
         "min_len": 20,
         "max_len": 60,
     },
@@ -102,7 +104,7 @@ DEFAULT_CAMPAIGNS = [
         "rules": "Rapid-fire thoughts, drama commentary, gaming wins or funny fails. Fast captions recommended.",
         "required_tags": ["xqc", "juicer", "kick", "streamer", "reaction"],
         "post_footer": "Clipped from xQc | Juicers Network",
-        "verified": True,
+        "verified": False,
         "min_len": 25,
         "max_len": 60,
     },
@@ -122,7 +124,7 @@ DEFAULT_CAMPAIGNS = [
         "rules": "Focus on motivational moments, training advice, or car talks. High-quality font styling required.",
         "required_tags": ["samsulek", "gymmotivation", "lifting", "bodybuilding", "aesthetic"],
         "post_footer": "Clipped from Sam Sulek | Aesthetic Hub",
-        "verified": True,
+        "verified": False,
         "min_len": 30,
         "max_len": 60,
     },
@@ -140,7 +142,7 @@ DEFAULT_CAMPAIGNS = [
         "rules": "Olympia prep wisdom, heavy sets, champion mindset, and diet talk. Clean subtitle styling.",
         "required_tags": ["cbum", "mrolympia", "bodybuilding", "gymmotivation", "classicphysique"],
         "post_footer": "Clipped from Chris Bumstead | Champion Rewards",
-        "verified": True,
+        "verified": False,
         "min_len": 30,
         "max_len": 60,
     },
@@ -158,7 +160,7 @@ DEFAULT_CAMPAIGNS = [
         "rules": "High aesthetic edits, cinematic drops, workout motivation, and transformation talks.",
         "required_tags": ["davidlaid", "gymshark", "aesthetic", "zyzz", "lifting"],
         "post_footer": "Clipped from David Laid",
-        "verified": True,
+        "verified": False,
         "min_len": 25,
         "max_len": 60,
     },
@@ -176,7 +178,7 @@ DEFAULT_CAMPAIGNS = [
         "rules": "Wholesome advice, anti-bullying, proper gym form, and uplifting messages for beginners.",
         "required_tags": ["noeldeyzel", "gymmotivation", "wholesome", "fitness", "bodybuilding"],
         "post_footer": "Clipped from Noel Deyzel | YoungLA Team",
-        "verified": True,
+        "verified": False,
         "min_len": 25,
         "max_len": 60,
     },
@@ -196,7 +198,7 @@ DEFAULT_CAMPAIGNS = [
         "rules": "Highlights of major market breakouts, altcoin gems, and macroeconomic news. Must tag #crypto and link in bio.",
         "required_tags": ["crypto", "bitcoin", "defi", "trading", "altcoins"],
         "post_footer": "Alpha signals via Whop Community",
-        "verified": True,
+        "verified": False,
         "min_len": 30,
         "max_len": 60,
     },
@@ -214,7 +216,7 @@ DEFAULT_CAMPAIGNS = [
         "rules": "Focus on credit cards, recession advice, saving money, or housing market trends.",
         "required_tags": ["grahamstephan", "personalfinance", "moneyhacks", "investing", "realestate"],
         "post_footer": "Clipped from Graham Stephan | Wealth Club",
-        "verified": True,
+        "verified": False,
         "min_len": 30,
         "max_len": 60,
     },
@@ -232,7 +234,7 @@ DEFAULT_CAMPAIGNS = [
         "rules": "Regulatory updates, Solana/Ethereum breakdown, and crypto security guides.",
         "required_tags": ["coinbureau", "crypto", "bitcoin", "ethereum", "financenews"],
         "post_footer": "Clipped from Coin Bureau",
-        "verified": True,
+        "verified": False,
         "min_len": 35,
         "max_len": 60,
     },
@@ -250,7 +252,7 @@ DEFAULT_CAMPAIGNS = [
         "rules": "Stock portfolio reveals, dividend checks, card tricks, and personal wealth lessons.",
         "required_tags": ["andreijikh", "stocks", "dividends", "investing", "wealth"],
         "post_footer": "Clipped from Andrei Jikh",
-        "verified": True,
+        "verified": False,
         "min_len": 30,
         "max_len": 60,
     },
@@ -270,7 +272,7 @@ DEFAULT_CAMPAIGNS = [
         "rules": "Agency scaling, monk mode, lifestyle discipline, and wealth creation principles.",
         "required_tags": ["imangadzhi", "agency", "monkmode", "business", "entrepreneur"],
         "post_footer": "Clipped from Iman Gadzhi | Educate.io",
-        "verified": True,
+        "verified": False,
         "min_len": 30,
         "max_len": 60,
     },
@@ -288,7 +290,7 @@ DEFAULT_CAMPAIGNS = [
         "rules": "Sales psychology, offer building, gym business lessons, and no-BS entrepreneurial advice.",
         "required_tags": ["alexhormozi", "100moffers", "businessgrowth", "sales", "entrepreneurship"],
         "post_footer": "Clipped from Alex Hormozi | Acquisition.com",
-        "verified": True,
+        "verified": False,
         "min_len": 30,
         "max_len": 60,
     },
@@ -306,7 +308,7 @@ DEFAULT_CAMPAIGNS = [
         "rules": "Startup pitching, how to get first 100 users, finding technical co-founders, and tech trends.",
         "required_tags": ["ycombinator", "startup", "tech", "siliconvalley", "founder"],
         "post_footer": "Clipped from Y Combinator",
-        "verified": True,
+        "verified": False,
         "min_len": 35,
         "max_len": 60,
     },
@@ -324,7 +326,7 @@ DEFAULT_CAMPAIGNS = [
         "rules": "Crisp tech comparisons, Apple vs Android roasts, EV reviews, and gadget design insights.",
         "required_tags": ["mkbhd", "techreviews", "smartphone", "apple", "gadgets"],
         "post_footer": "Clipped from MKBHD",
-        "verified": True,
+        "verified": False,
         "min_len": 25,
         "max_len": 60,
     },
@@ -344,7 +346,7 @@ DEFAULT_CAMPAIGNS = [
         "rules": "Alien theories, science revelations, MMA insights, and standup comedy stories. High engagement.",
         "required_tags": ["joerogan", "jre", "podcastclips", "jreclips", "storytime"],
         "post_footer": "Clipped from Joe Rogan Experience (JRE)",
-        "verified": True,
+        "verified": False,
         "min_len": 35,
         "max_len": 60,
     },
@@ -362,7 +364,7 @@ DEFAULT_CAMPAIGNS = [
         "rules": "Clip viral podcast debates, funny gym questions or famous influencer guests. Add dynamic captions.",
         "required_tags": ["rawtalk", "bradleymartyn", "podcast", "influencers", "viralmoments"],
         "post_footer": "Watch full podcast @BradleyMartyn | Clip Rewards",
-        "verified": True,
+        "verified": False,
         "min_len": 35,
         "max_len": 60,
     },
@@ -380,7 +382,7 @@ DEFAULT_CAMPAIGNS = [
         "rules": "Psychology breakthroughs, relationship truths, business leadership, and emotional vulnerability.",
         "required_tags": ["doac", "stevenbartlett", "psychology", "podcastclips", "success"],
         "post_footer": "Clipped from The Diary Of A CEO",
-        "verified": True,
+        "verified": False,
         "min_len": 30,
         "max_len": 60,
     },
@@ -398,7 +400,7 @@ DEFAULT_CAMPAIGNS = [
         "rules": "Deep insights from tech titans (Musk, Altman, Zuckerberg), physics, history, and human consciousness.",
         "required_tags": ["lexfridman", "artificialintelligence", "elonmusk", "philosophy", "podcast"],
         "post_footer": "Clipped from Lex Fridman Podcast",
-        "verified": True,
+        "verified": False,
         "min_len": 35,
         "max_len": 60,
     },
@@ -416,7 +418,7 @@ DEFAULT_CAMPAIGNS = [
         "rules": "Actionable health tips: morning sunlight, sleep optimization, cold plunges, and dopamine reset.",
         "required_tags": ["hubermanlab", "neuroscience", "biohacking", "healthtips", "dopamine"],
         "post_footer": "Clipped from Huberman Lab",
-        "verified": True,
+        "verified": False,
         "min_len": 35,
         "max_len": 60,
     },
@@ -434,11 +436,16 @@ DEFAULT_CAMPAIGNS = [
         "rules": "Outrageous small town stories, absurd metaphors, celebrity guest banters. High comedic value.",
         "required_tags": ["theovon", "thispastweekend", "comedypodcast", "standup", "funnyclips"],
         "post_footer": "Clipped from Theo Von | This Past Weekend",
-        "verified": True,
+        "verified": False,
         "min_len": 30,
         "max_len": 60,
     }
 ]
+
+
+# Every entry above is demo data. Done in one place so a future edit cannot forget one of them.
+for _campaign in DEMO_CAMPAIGNS:
+    _campaign.update({"demo": True, "source": "static-demo", "verified": False})
 
 
 def _whop_file() -> Path:
@@ -482,22 +489,31 @@ def _match_category(item_cat: str, target_cat: str) -> bool:
     return False
 
 
+def public_settings() -> dict:
+    """Settings as the page may see them. The API key itself never leaves the server."""
+    s = get_settings()
+    return {k: v for k, v in s.items() if k != "api_key"} | {"has_api_key": bool(s.get("api_key"))}
+
+
 def list_campaigns(category: str = "", query: str = "") -> list:
-    """Lists available clipping campaigns, merging official Whop directory with user custom campaigns."""
+    """The demo directory, the owner's own campaigns, and (with an API key) campaigns fetched from Whop."""
     cfg = get_settings()
-    custom = cfg.get("custom_campaigns", [])
-    all_camps = custom + DEFAULT_CAMPAIGNS
-    
-    # If user provided a Whop API key, attempt live synchronization
+    custom = [{**c, "demo": bool(c.get("demo")), "source": c.get("source") or "custom",
+               "verified": bool(c.get("verified"))} for c in cfg.get("custom_campaigns", []) if isinstance(c, dict)]
+    all_camps = custom + DEMO_CAMPAIGNS
+
+    # If the owner saved a Whop API key, try to add the campaigns Whop really has. A failure is logged and the
+    # demo directory still loads: a network problem must not empty the page.
     api_key = cfg.get("api_key")
     if api_key:
         try:
             live = _fetch_live_campaigns(api_key)
             if live:
                 all_camps = live + all_camps
-        except Exception:
-            pass
-            
+        except Exception as e:  # noqa: BLE001
+            import logging
+            logging.getLogger(__name__).warning("Whop live campaigns could not be fetched: %s", type(e).__name__)
+
     # Filter
     res = []
     seen = set()
@@ -548,7 +564,7 @@ def _fetch_live_campaigns(api_key: str) -> list:
                 "rules": item.get("description") or "Follow standard Whop clipping guidelines.",
                 "required_tags": item.get("tags") or ["whop", "clips"],
                 "post_footer": item.get("attribution_line") or "Whop Rewards",
-                "verified": True,
+                "demo": False, "source": "whop-api", "verified": bool(item.get("verified")),
                 "min_len": int(item.get("min_duration") or 30),
                 "max_len": int(item.get("max_duration") or 60),
             })
@@ -560,7 +576,10 @@ def start_clipping_campaign(cid: str, user: str = None) -> dict:
     camp = get_campaign(cid)
     if not camp:
         raise ValueError("Campaign not found.")
-        
+    if camp.get("demo") and config.env("PEAKCUT_WHOP_DEMO", "0") != "1":
+        raise ValueError("This is a demo campaign: an example, not a live contract. Turn on PEAKCUT_WHOP_DEMO=1 "
+                         "if you want to try the demo workflow.")
+
     uid = user or ctx.uid()
     with ctx.as_user(uid):
         existing = [c for c in creators.all_creators() if c.get("name") == camp["creator"] or c.get("channel") == camp["source_url"]]
