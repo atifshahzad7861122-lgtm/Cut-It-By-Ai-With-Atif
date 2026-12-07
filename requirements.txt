@@ -12,6 +12,9 @@ uvicorn==0.54.0
 # Python 3.11, so older setups stay on the previous one
 yt-dlp==2026.10.21; python_version < "3.11"
 yt-dlp[default]==2026.10.26; python_version >= "3.11"
+# Pacific time, for YouTube's daily reset. Windows has no timezone database of its own: without this, the
+# reset time cannot be worked out at all.
+tzdata>=2024.1
 pillow==11.3.0
 opencv-python-headless==4.12.0.88; python_version < "3.14"   # finding a streamer's facecam (YuNet); works without it
 opencv-python-headless>=4.12; python_version >= "3.14"

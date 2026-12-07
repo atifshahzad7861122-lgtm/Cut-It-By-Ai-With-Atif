@@ -157,11 +157,21 @@ def _caption(clip, creator):
 _yt_pause = [0.0]          # YouTube posts wait until this time (the app's daily allowance from Google is used up)
 
 
-def _pacific_midnight() -> float:
-    """The next midnight in California, when Google's daily API allowance resets."""
-    from datetime import datetime, timedelta
+def _pacific_zone():
+    """California's timezone, daylight saving included. Kept separate so a missing timezone database can be
+    handled in one place (and tested)."""
     from zoneinfo import ZoneInfo
-    now = datetime.now(ZoneInfo("America/Los_Angeles"))
+    return ZoneInfo("America/Los_Angeles")
+
+
+def _pacific_midnight():
+    """The next midnight in California, when Google's daily API allowance resets, or None when there is no
+    timezone database to work it out with. It is never guessed: a wrong hour would send posts at the wrong time."""
+    from datetime import datetime, timedelta
+    try:
+        now = datetime.now(_pacific_zone())
+    except Exception:  # noqa: BLE001 - no tzdata (usually a Windows install without it)
+        return None
     return (now.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)).timestamp()
 
 
@@ -205,7 +215,17 @@ def _post(p):
         if "quotaExceeded" in str(e) or "dailyLimitExceeded" in str(e):
             # the app's own daily allowance from Google (every channel together) is used up: every YouTube post waits
             # until it resets (midnight Pacific time), then goes out in order. Nothing fails.
-            _yt_pause[0] = _pacific_midnight()
+            reset = _pacific_midnight()
+            if reset is None:
+                # no timezone database: wait an hour and look again rather than using a made-up hour that could be
+                # an hour or two out (daylight saving)
+                _yt_pause[0] = time.time() + 3600
+                p.update(status="scheduled", due_at=_yt_pause[0],
+                         error="YouTube's daily upload allowance is used up. It will try again in an hour.")
+                _save()
+                _mirror(p)
+                return
+            _yt_pause[0] = reset
             p.update(status="scheduled", due_at=_yt_pause[0] + 60,
                      error="YouTube's daily upload allowance is used up. It will post after it resets.")
             _save()
