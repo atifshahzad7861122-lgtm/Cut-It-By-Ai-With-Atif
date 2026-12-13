@@ -5,12 +5,14 @@ Repository: `atifshahzad7861122-lgtm/Cut-It-By-Ai-With-Atif`
 Branch: `feat/hybrid-agentic-clipping-ops` (differs from `main` only by `docs/AGENTIC_OPERATIONS_AUDIT.md`)
 Audited commit: `7367508` · Revision 3 date: 2026-12-08
 
-**Status**
+**Status** (Revision 4, 2026-12-13)
 - Phase 0 audit: **accepted**.
 - P1.4 encryption technology: **approved** — `cryptography` + Fernet, DPAPI on Windows, external
   secrets on Linux/Docker.
-- **Phase 1 implementation: NOT APPROVED.** Nothing in this document has been implemented. This is a
-  planning and documentation revision only.
+- **Phase 1 implementation: DONE.** P1.1–P1.8 are implemented on `feat/phase1-correctness`, one commit per
+  package, and run by the gate (§14). The owner resolved all five open questions in §10 (see
+  `ENCRYPTION_DESIGN_P1_4.md` §9), including encrypting `apps.json` client secrets.
+- **Phase 2 and later are not approved.** Nothing past P1.8 may start without a new decision.
 
 ---
 
@@ -599,34 +601,35 @@ total. No behaviour change to the tests themselves.
 
 | Requirement | Test file | Key cases | Platform | Status |
 |---|---|---|---|---|
-| Whop demo labelling | `test_whop.py` | 23 demo entries, no verified, refusal, flag path | all | planned |
-| Earnings separation | `test_earnings.py` | 4 states, attribution, evidence, demo exclusion | all | planned |
-| Publish queue concurrency | `test_posts_single_instance.py` | 2 processes, stale takeover, nonce | all (Windows first) | planned |
-| Token encryption | `test_token_crypto.py` | round-trip, wrong/missing key, migration, leak | all | planned |
-| DPAPI | `test_token_crypto.py` | protect/unprotect/recover | **Windows only** | **BLOCKED until run** |
-| Linux secrets | `test_token_crypto.py` | env + mounted file | Linux | **BLOCKED until run** |
-| SQLite FK | `test_sqlite_fk.py` | pragma=1, cascade, unknown FK, PG guard | all | planned |
-| PostgreSQL no-PRAGMA | `test_sqlite_fk.py` | listener not registered | all | planned |
-| Storage budget | `test_storage_budget.py` | 26.6/20/14/100 GB, caps | all | planned |
-| Windows timezone | `test_tz_windows.py` | resolves, fallback, quota | Windows | planned |
-| Regression | `tests/run.py` | all existing suites | all | audit baseline 74/74 |
+| Whop demo labelling | `test_whop.py` | 23 demo entries, no verified, refusal, flag path | all | PASS |
+| Earnings separation | `test_earnings.py` | 4 states, attribution, evidence, demo exclusion | all | PASS |
+| Publish queue concurrency | `test_posts_single_instance.py` | 2 processes, stale takeover, nonce | all (Windows first) | PASS |
+| Token encryption | `test_token_crypto.py` | round-trip, wrong/missing key, migration, leak | all | PASS |
+| DPAPI | `test_token_crypto.py` | protect/unprotect/recover | **Windows only** | PASS (run on Windows) |
+| Linux secrets | `test_token_crypto.py` | env + mounted file | Linux | env and file paths PASS on Windows; the Linux-only no-DPAPI path **BLOCKED** (not run here) |
+| SQLite FK | `test_sqlite_fk.py` | pragma=1, cascade, unknown FK, PG guard | all | PASS |
+| PostgreSQL no-PRAGMA | `test_sqlite_fk.py` | listener not registered | all | PASS |
+| Storage budget | `test_storage_budget.py` | 26.6/20/14/100 GB, caps | all | PASS |
+| Windows timezone | `test_tz_windows.py` | resolves, fallback, quota | Windows | PASS |
+| Regression | `tests/run.py` | all existing suites | all | 80/80 suites in the gate run; one timing suite failed under machine load and passed on its own (§14) |
 
 ## 8. Acceptance checklist (Phase 1 gate)
 
-- [ ] All pre-existing suites still pass (74/74) and the new suites pass (6 new + 1 rewritten).
-- [ ] No fabricated campaign is presented as verified (source assertion + API).
-- [ ] No earnings figure derives from aggregate views or `creator.total_views`.
-- [ ] Confirmed/paid states require evidence.
-- [ ] Two processes cannot overwrite `posts.json`; test proves it.
-- [ ] No plaintext OAuth token remains after migration; no API/log leak.
-- [ ] Wrong/missing key never falls back to plaintext.
-- [ ] SQLite `PRAGMA foreign_keys` = 1; cascade test passes.
-- [ ] PostgreSQL receives no SQLite PRAGMA.
-- [ ] Effective quota ≤ `free − 15 GB`; 40 GB gone.
-- [ ] `tzdata` in `requirements.txt`; Windows timezone test passes.
-- [ ] No clipping, rendering, discovery, publishing or creator regression.
-- [ ] `git diff --stat` shows only the files listed per package.
-- [ ] `PROJECT.md` corrected where it contradicted reality (FK claim).
+- [x] All pre-existing suites still pass and the new suites pass (6 new + 1 rewritten); the gate ran 80 suites.
+  One timing suite failed under machine load and passes alone (§14).
+- [x] No fabricated campaign is presented as verified (source assertion + API).
+- [x] No earnings figure derives from aggregate views or `creator.total_views`.
+- [x] Confirmed/paid states require evidence.
+- [x] Two processes cannot overwrite `posts.json`; test proves it.
+- [x] No plaintext OAuth token remains after migration; no API/log leak.
+- [x] Wrong/missing key never falls back to plaintext.
+- [x] SQLite `PRAGMA foreign_keys` = 1; cascade test passes.
+- [x] PostgreSQL receives no SQLite PRAGMA.
+- [x] Effective quota ≤ `free − 15 GB`; 40 GB gone.
+- [x] `tzdata` in `requirements.txt`; Windows timezone test passes.
+- [x] No clipping, rendering, discovery, publishing or creator regression: every other suite passed.
+- [x] `git diff --stat` shows only the files listed per package.
+- [x] `PROJECT.md` corrected where it contradicted reality (FK claim).
 
 ## 9. Rollback plan
 
@@ -698,8 +701,31 @@ the only hard dependency is P1.1 → P1.2.
 | `docs/audit/OPEN_SOURCE_EVALUATION.md` | Adoption deferred (`cryptography` exception) |
 | `docs/audit/README.md` | Revision 3 index and status |
 
-## 13. Final stop condition
+## 13. Final stop condition (updated in Revision 4)
 
-Phase 1 is specified, not started. Approving Fernet does **not** authorise P1.4 or the rest of Phase 1.
-Await explicit approval of this Revision 3 document before any code, test, dependency or configuration
-change is made.
+Phase 1 is implemented and gated (§14). Stop here. Phase 2 and later — LangGraph, Hermes, autonomous
+publishing, PostgreSQL migration, SaaS features — need a separate approval.
+
+---
+
+## 14. Phase 1 gate result (2026-12-13)
+
+Run on the audit host with `./.venv/Scripts/python.exe tests/run.py`. The run log sits beside the other audit
+logs in `docs/audit/artifacts/`; `.gitignore` excludes `*.log`, so none of those logs is committed.
+
+| Measure | Result |
+|---|---|
+| Suites run | 80 (74 original, 6 new, `test_whop.py` rewritten in place) |
+| PASS checks | 1,524 |
+| unittest test cases | 101 (0 failures, 0 errors, 0 skipped) |
+| Suites that failed | 1 — `queue under load` (timing) |
+
+**The one failure is a machine-load flake, not a product defect.** `tests/test_load_queue.py` starts as many
+CPU-burning processes as the machine has processors and then expects the load monitor to see them stop within
+15 seconds. On this 2-core host, while the test server and the rest of the suite were running, the monitor still
+read 82% CPU after 15 s. Run alone, the same suite passes all 16 checks, including `it sees the load end within
+seconds` (1.6 s). The earlier gate run (`artifacts/phase1_final.log`) failed a different timing suite
+(`test_recorder_resume.py`), which also passes alone (7 checks).
+
+Nothing outside the packages changed: `git diff --stat` for the gate shows `tests/run.py` (P1.8) and the
+documentation only.

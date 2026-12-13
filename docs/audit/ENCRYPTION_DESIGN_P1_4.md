@@ -115,7 +115,8 @@ Triggered at server start (before `posting.start()`) and before the first accoun
 2. Resolve key (Windows: DPAPI; Linux: env/file). If none:
      - Windows: create a new DPAPI blob ONLY if no ciphertext exists anywhere (fresh install).
      - Linux : refuse; log setup instructions; leave file untouched.
-3. Copy accounts.json → accounts.json.bak-<utcstamp>; fsync.
+3. Copy accounts.json → accounts.json.bak-<utcstamp>.enc, **encrypted with the same key first** (the backup never
+   contains readable tokens); fsync.
 4. Build the encrypted version in memory; verify every value round-trips.
 5. Write tmp → fsync → os.replace.
 6. Read the new file back and verify every secret decrypts and the kid matches.
@@ -168,7 +169,7 @@ include the token, the ciphertext, the key or a file path containing a secret.
 
 ---
 
-## 8. Required tests (planned; none executed yet)
+## 8. Required tests (implemented and run — see §11 for results)
 
 | # | Test | File | Platform |
 |---|---|---|---|
@@ -188,18 +189,39 @@ Until then they are **BLOCKED**.
 
 ---
 
-## 9. Unresolved questions (need owner decision)
+## 9. Questions resolved by the owner (Revision 4, final)
 
-1. **`apps.json` client secrets.** It stores Google/Instagram/TikTok app secrets in plaintext in
-   `DATA_DIR`. P1.4 as scoped covers user tokens. Should the same key protect `apps.json` (and the
-   `.env`-provided secrets remain as-is)? Recommended: yes, in P1.4b, because those secrets are as
-   sensitive as refresh tokens.
-2. **Linux fresh install.** Proposed: refuse to save tokens until a key is supplied (no auto-generation
-   outside Windows). Confirm or allow explicit generation via `PEAKCUT_ALLOW_KEY_GENERATION=1`.
-3. **Key rotation.** Out of scope; a future `kid`-aware re-encrypt routine would be required.
-4. **Backup retention.** Proposed: keep `.bak-*` until the operator deletes it; no automatic pruning.
-5. **DPAPI scope.** Proposed: current-user scope (simple, no admin). Machine scope would survive user
-   changes but weaken isolation.
+All five were decided by the owner and are implemented:
+
+1. **`apps.json` secrets — yes.** Google, Instagram and TikTok client secrets use the same key and format;
+   public client IDs stay readable. Notification credentials in `settings.json` are encrypted too.
+2. **Linux fresh install — refuse.** No auto-generation outside Windows; `PEAKCUT_TOKEN_KEY` or
+   `PEAKCUT_TOKEN_KEY_FILE` must supply the key before tokens can be saved.
+3. **Key rotation — out of scope**, as proposed. The `kid` makes a future re-encrypt routine possible.
+4. **Backup retention — keep the encrypted backup** until the operator deletes it; no automatic pruning.
+5. **DPAPI scope — current user**, as proposed.
+
+---
+
+## 11. Implementation status (Phase 1, Revision 4)
+
+Implemented in `studio/crypto.py` (key resolution, DPAPI, Fernet, encrypted backups) and `studio/accounts.py`
+(sealing, migration for accounts, apps and notification settings), wired at server start in
+`studio/server.py`. Tokens are stored as `fernet:v1:<kid>:<token>`; the key is never written beside the data
+on Linux and never in plain text on Windows.
+
+| Test group | File | Result |
+|---|---|---|
+| Format, round-trip, wrong key, missing key, no quiet generation | `tests/test_token_crypto.py` | PASS (34 checks) |
+| Windows DPAPI protect/unprotect | `tests/test_token_crypto.py` | **PASS on Windows** |
+| External secret (env and mounted file) | `tests/test_token_crypto.py` | PASS (env and file paths exercised on Windows; the Linux-only DPAPI absence path is **BLOCKED** here) |
+| Legacy plaintext migration, encrypted backup, restore, interrupted migration, temp leftovers | `tests/test_token_crypto.py` | PASS |
+| App secret at rest, setup panel never shows it | `tests/test_token_crypto.py` | PASS |
+| No token/ciphertext in `/api/accounts`, agent headers refused | `tests/test_permissions.py`, `tests/test_connect.py` | PASS |
+
+**Key backup/recovery** is unchanged and documented in §7. A lost key means reconnecting accounts; clips and
+videos are untouched. **Rollback:** stop the app, restore the newest `accounts.json.bak-*.enc` with
+`crypto.restore_backup()`, remove the key blob/secret, and revert the P1.4 commit.
 
 ---
 
