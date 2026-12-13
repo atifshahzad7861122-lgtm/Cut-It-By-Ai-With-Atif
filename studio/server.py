@@ -27,7 +27,7 @@ from . import campaigns, discover
 from . import account, load, shortcut, updates
 from . import (accounts, ai, alerts, auth, brain, brands, config, creators, ctx, curation, db,
                facecam_detect, jobs, layouts, live, media, posting, profiles, render, safe,
-               styling, subtitles, templates, transcribe, usage, whop, earnings)
+               styling, subtitles, templates, transcribe, usage, whop, earnings, storage)
 
 from . import tools as _tools  # noqa: E402
 
