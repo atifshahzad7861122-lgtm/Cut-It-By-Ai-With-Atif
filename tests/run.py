@@ -5,6 +5,7 @@
 Starts PeakCut on a spare port with an empty, temporary data folder, runs the tests against it, then stops it and
 deletes the folder. Your real data and your running server are never touched. No AI key is needed: the tests cover accounts, permissions, limits and the queue, not clip quality."""
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -117,22 +118,56 @@ def main() -> int:
                 ("clip quality checks", ["tests/test_clipcheck.py"]),
                 ("exact moments, YouTube heatmap and profanity clean", ["tests/test_moments.py"]),
                 ("Whop campaigns integration and earnings", ["tests/test_whop.py"]),
+                ("earnings: actual views, estimates, confirmed and paid", ["tests/test_earnings.py"]),
+                ("one writer at a time for the publishing queue", ["tests/test_posts_single_instance.py"]),
+                ("tokens and app secrets encrypted at rest", ["tests/test_token_crypto.py"]),
+                ("SQLite foreign keys, and no SQLite pragma on PostgreSQL", ["tests/test_sqlite_fk.py"]),
+                ("the shared disk budget and upload reservations", ["tests/test_storage_budget.py"]),
+                ("Pacific time on Windows, daylight saving included", ["tests/test_tz_windows.py"]),
                 ("post queue: change schedule and keep the right order", ["tests/test_post_schedule.py"]),
                 ("multi-stream studio watching and clipping", ["tests/test_multistream.py"]),
                 ("neon split-screen layout and branding", ["tests/test_neon_features.py"]),
                 ("split layout geometry and rendering", ["tests/test_split_layout.py"]),
                 ("live YouTube chat spike detection", ["tests/test_live_chat.py"]),
                 ("end-to-end custom feature suite", ["tests/test_e2e_suite.py"])]
+        suites = cases = failures = errors = skipped = checks = 0
         for name, args in runs:
             print(f"\n=== {name} ===", flush=True)
             r = subprocess.run([sys.executable, *args], cwd=ROOT, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace")
-            lines = (r.stdout + r.stderr).splitlines()
+            text = r.stdout + r.stderr
+            lines = text.splitlines()
             passed = sum(1 for x in lines if x.startswith("PASS"))
             for x in lines:
                 if not x.startswith("PASS") and x.strip():
                     print("  " + x)
-            print(f"  {passed} checks passed")
-            if r.returncode != 0 or any(x.startswith("FAIL") for x in lines):
+            # unittest suites print "Ran N tests" and, on trouble, "FAILED (failures=.., errors=.., skipped=..)".
+            # Those are test cases; the PASS lines are individual checks, which are a different count.
+            u = re.search(r"^Ran (\d+) tests? in", text, re.M)
+            u_cases = int(u.group(1)) if u else 0
+            u_fail = u_err = u_skip = 0
+            bad = re.search(r"^FAILED \(([^)]*)\)", text, re.M)
+            if bad:
+                for part in bad.group(1).split(","):
+                    k, _, v = part.strip().partition("=")
+                    if k == "failures":
+                        u_fail = int(v or 0)
+                    elif k == "errors":
+                        u_err = int(v or 0)
+                    elif k == "skipped":
+                        u_skip = int(v or 0)
+            suites += 1
+            checks += passed
+            cases += u_cases
+            failures += u_fail
+            errors += u_err
+            skipped += u_skip
+            report = f"  {passed} checks passed"
+            if u_cases:
+                report += f"; {u_cases} unittest tests"
+                if u_fail or u_err or u_skip:
+                    report += f" ({u_fail} failed, {u_err} errors, {u_skip} skipped)"
+            print(report)
+            if r.returncode != 0 or u_fail or u_err or any(x.startswith("FAIL") for x in lines):
                 failed.append(name)
     finally:
         server.terminate()
@@ -141,7 +176,9 @@ def main() -> int:
         except subprocess.TimeoutExpired:
             server.kill()
         shutil.rmtree(data, ignore_errors=True)
-    print("\nFAILED: " + ", ".join(failed) if failed else "\nAll tests passed.")
+    print(f"\nSuites run: {suites}   (checks passed: {checks}; unittest cases: {cases}, "
+          f"failures: {failures}, errors: {errors}, skipped: {skipped})")
+    print("FAILED: " + ", ".join(failed) if failed else "\nAll tests passed.")
     return 1 if failed else 0
 
 
