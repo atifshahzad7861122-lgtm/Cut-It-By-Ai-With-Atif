@@ -191,6 +191,15 @@ def settings_for(c: dict, key="") -> dict:
     return out
 
 
+def _ts(v) -> float:
+    """A saved timestamp, or 0 when there is none (campaigns saved before times were kept)."""
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return 0.0
+    return f if 0 < f < 1e12 else 0.0
+
+
 def _campaign(e: dict, base: dict = None):
     """One campaign on a creator, tidied. None without a name. `base` (the creator) fills rules it doesn't have."""
     name = re.sub(r"\s+", " ", str(e.get("name") or "")).strip()[:120]
@@ -221,7 +230,8 @@ def _campaign(e: dict, base: dict = None):
             # what its clips should be like: length, how many, how good, captions, layout, and what to look for
             "rules": _rules(e.get("rules"), base or DEFAULTS),
             "autopost": _autopost(e.get("autopost")),
-            "ready": bool(e.get("ready", True))}
+            "ready": bool(e.get("ready", True)),
+            "added": _ts(e.get("added"))}
 
 
 def _autopost(a) -> dict:
@@ -318,6 +328,7 @@ def lib_add(entry: dict, base: dict = None):
         raise ValueError(f"You can have up to {MAX_LIB} campaigns. Remove one first.")
     else:
         new = e["hashtags"]
+        e["added"] = time.time()
         lst.append(e)
     _lib_write(lst)
     return campaign(None, e["key"]), new

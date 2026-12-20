@@ -13,8 +13,9 @@ import traceback
 import uuid
 from pathlib import Path
 
-from . import (ai, brain, clean, clipcheck, config, creators, ctx, facecam, fetch_model, games,
-               hashtags, load, media, quality, render, roman, safe, stamps, templates, transcribe, usage)
+from . import (ai, brain, clean, clipcheck, config, creators, ctx, errors as error_types, events, facecam,
+               fetch_model, games, hashtags, idempotency, load, media, quality, render, roman, safe, stamps,
+               templates, transcribe, usage, workflow)
 
 
 class Stopped(Exception):
@@ -117,6 +118,7 @@ on_clip_ready: list = []   # callbacks (job, clip), run once when a clip first f
 DEFAULTS = {"max_clips": 6, "min_len": 15, "max_len": 60, "style": "bounce", "layout": "blur", "quality": 720,
             "range_start": None, "range_end": None, "watermark": False, "captions": True, "hook_text": "",
             "description_text": "", "lang": "en",        # lang: the language spoken
+            "watermark_text": "", "brand_kit": {},       # an approved campaign brand kit, if there is one
             "template": "", "cap_lang": "",              # cap_lang: the captions' language ("" is the language spoken)
             "moments": [], "replayed": False, "clean": False}
 
@@ -139,6 +141,14 @@ def clean_options(options) -> dict:
             continue
         if k in ("hook_text", "description_text"):     # kept even when empty: it clears the creator's own text for this video
             out[k] = creators.clean_hook(v) if k == "hook_text" else creators.clean_description(v)
+            continue
+        if k == "watermark_text":
+            out[k] = re.sub(r"[\x00-\x1f\x7f]+", " ", str(v or "")).strip()[:60]
+            continue
+        if k == "brand_kit":
+            if isinstance(v, dict):
+                out[k] = {n: v.get(n) for n in ("id", "version", "hash", "rules_version", "rules_hash")
+                          if v.get(n) not in (None, "")}
             continue
         if k in ("range_start", "range_end") and isinstance(v, str) and v.strip():
             v = stamps.parse_time(v)                   # "1:05:10" as well as plain seconds
@@ -245,6 +255,20 @@ def _set(job, **kw):
 
 
 CANCELLED = "Cancelled by you."
+
+
+def _transcript_meta(job, yt: bool, speech: str) -> tuple:
+    """(model name, version/source) for the transcript provenance."""
+    if yt:
+        return "youtube-captions", "youtube"
+    lang = job.get("lang") or speech or fetch_model.DEFAULT
+    model = config.ASR_MODEL_NAME
+    try:
+        if fetch_model.known(lang):
+            model = fetch_model.MODELS[lang][1]
+    except Exception:  # noqa: BLE001
+        model = config.ASR_MODEL_NAME
+    return model, "remote" if getattr(transcribe, "REMOTE", "") else "sherpa-onnx"
 
 
 def cancel(job) -> dict:
@@ -362,6 +386,43 @@ def running_now() -> int:
     return _q.running
 
 
+def url_key(url: str) -> str:
+    """A stable key for a source link, so the same video is recognised with or without tracking parts."""
+    text = str(url or "").strip()
+    if not text:
+        return ""
+    try:
+        from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+        s = urlsplit(text)
+        host = s.netloc.lower().removeprefix("www.").removeprefix("m.")
+        keep = [(k, v) for k, v in parse_qsl(s.query, keep_blank_values=False)
+                if not k.lower().startswith("utm_") and k.lower() not in ("si", "feature", "pp", "t", "igshid")]
+        path = s.path.rstrip("/")
+        scheme = "https" if s.scheme in ("http", "https", "") else s.scheme.lower()
+        return urlunsplit((scheme, host, path, urlencode(sorted(keep)), ""))
+    except Exception:  # noqa: BLE001 - a strange link is compared as plain text
+        return text.lower()
+
+
+def active_url_job(url: str, user: str = None, kind: str = "video"):
+    """An unfinished job for the same source link, if one is already queued or running for this user."""
+    key = url_key(url)
+    if not key:
+        return None
+    try:
+        uid = user or ctx.uid()
+        with ctx.as_user(uid):
+            rows = list_jobs()
+    except Exception:  # noqa: BLE001
+        return None
+    for j in rows:
+        src = j.get("source") if isinstance(j.get("source"), dict) else {}
+        if j.get("kind", "video") == kind and src.get("type") == "url" and j.get("status") in ("queued", "running") \
+                and url_key(src.get("url")) == key:
+            return j
+    return None
+
+
 def create(source: dict, options: dict, enqueue=True, creator=None, kind="video") -> dict:
     jid = time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:10]
     c = creators.get(creator) if creator else None
@@ -390,6 +451,39 @@ def create(source: dict, options: dict, enqueue=True, creator=None, kind="video"
     opts["template"], opts["look"] = templates.pick(opts.get("template"), c)
     if picked.get("layout"):                        # an explicit layout chosen for this video wins over the template's
         opts["look"] = {**opts["look"], "layout": picked["layout"]}
+    # an owner-approved brand kit for this campaign passes its look, watermark and length to the clipper
+    kit = None
+    if camp:
+        try:
+            from . import brand_kits
+            kit = brand_kits.active_for_campaign(camp, user=ctx.uid())
+        except Exception:  # noqa: BLE001 - a missing kit never stops a video
+            kit = None
+    if kit and isinstance(kit.get("clip_settings"), dict):
+        cs = kit["clip_settings"]
+        tpl = templates.get(cs.get("template")) if cs.get("template") else None
+        if tpl and not picked.get("template"):
+            opts["template"], opts["look"] = tpl["id"], templates.clean_look(tpl["look"])
+            if picked.get("layout"):
+                opts["look"] = {**opts["look"], "layout": picked["layout"]}
+        if "watermark" not in picked:
+            opts["watermark"] = bool(cs.get("watermark"))
+        if not picked.get("watermark_text"):
+            opts["watermark_text"] = str(cs.get("watermark_text") or "")[:60]
+        if "min_len" not in picked and "max_len" not in picked and cs.get("min_len") and cs.get("max_len"):
+            try:
+                lo, hi = int(cs["min_len"]), int(cs["max_len"])
+                if 5 <= lo <= 120 and max(lo + 1, 10) <= hi <= 180:
+                    opts["min_len"], opts["max_len"] = lo, hi
+            except (TypeError, ValueError):
+                pass
+        opts["brand_kit"] = {"id": kit["id"], "version": int(kit.get("version") or 1),
+                             "hash": kit.get("kit_hash", ""),
+                             "rules_version": int((kit.get("campaign") or {}).get("rules_version") or 0),
+                             "rules_hash": str((kit.get("campaign") or {}).get("rules_hash") or ""),
+                             "assets": {k: {"name": v.get("name", ""), "path": v.get("path", ""),
+                                            "sha256": v.get("sha256", ""), "mime": v.get("mime", "")}
+                                        for k, v in (cs.get("assets") or {}).items() if isinstance(v, dict)}}
     opts["layout"] = opts["look"]["layout"]
     if "quality" not in picked:                     # worked out from the style: as sharp as what it shows needs
         opts["quality"] = render.needed_height(opts["look"], (c or {}).get("cam"))
@@ -404,6 +498,7 @@ def create(source: dict, options: dict, enqueue=True, creator=None, kind="video"
         _jobs[jid] = job
         _by_user.setdefault(job["user"], {})[jid] = job
     save(job)
+    workflow.start_job(job)
     if enqueue:
         _q.put(("job", jid, None), user=job["user"])
     return job
@@ -854,19 +949,70 @@ def render_one(job, clip, words):
         if who or job.get("campaign"):   # its campaign's hashtags first, the campaign's logo and small text on the video
             clip["hashtags"] = creators.with_tags(who, clip.get("hashtags"), job.get("campaign"))
         extras = creators.clip_extras(who, job.get("campaign")) if (who or job.get("campaign")) else None
+        if clip.get("watermark_text") and not (extras or {}).get("note"):
+            extras = {**(extras or {}), "watermark_text": str(clip["watermark_text"])[:60]}
+        if clip.get("brand_kit"):
+            extras = {**(extras or {}), "brand_trace": dict(clip["brand_kit"])}
+            bk_assets = (clip.get("brand_kit") or {}).get("assets") or {}
+            if isinstance(bk_assets, dict) and bk_assets:
+                extras = {**(extras or {}), "brand_assets": {k: str((v or {}).get("sha256") or "")
+                                                                 for k, v in bk_assets.items() if isinstance(v, dict)}}
+                logo = bk_assets.get("logo.png") if isinstance(bk_assets.get("logo.png"), dict) else None
+                if logo and not extras.get("logo") and Path(str(logo.get("path") or "")).is_file():
+                    extras["logo"] = {"path": logo["path"], "pos": "tr", "size": "s"}
         if isinstance(clip.get("look"), dict) and clip["look"].get("cam"):       # a style with the streamer's cam
             box = clip["look"].get("cam_src") or _cam_box(job, who, src)          # drawn on the style, else found
             if box:
                 extras = {**(extras or {}), "cam": box}
         need, got_h = int((job.get("options") or {}).get("quality") or 1080), int(job.get("height") or 0)
         clip["soft"] = bool(got_h and need > 1080 and got_h < need / 2)     # e.g. a 720p video with a zoomed-in cam
-        out = render.render_clip(src, d / "clips", clip["id"], local, near, job["width"], job["height"], extras=extras)
+        target_version = int(clip.get("version", 0) or 0) + 1
+        render_key = idempotency.make_key("render", job.get("id"), clip.get("id"), target_version,
+                                          clip.get("start"), clip.get("end"), clip.get("style"), clip.get("layout"),
+                                          clip.get("template"), json.dumps(clip.get("look"), sort_keys=True, default=str),
+                                          clip.get("captions"), clip.get("watermark"), clip.get("hook"),
+                                          job.get("width"), job.get("height"), (job.get("options") or {}).get("quality"),
+                                          json.dumps(near, sort_keys=True, default=str), clip.get("watermark_text"),
+                                          json.dumps(clip.get("brand_kit"), sort_keys=True, default=str))
+        render_aid = workflow.artifact_id_for(job, {"id": clip.get("id"), "version": target_version})
+        claim = idempotency.claim("render", render_key, user_id=job.get("user") or "",
+                                  run_id=workflow.run_id_for(job), artifact_id=render_aid, ttl_seconds=300)
+        cached_out = None
+        if claim.get("state") == "succeeded" and isinstance(claim.get("result"), dict) and claim["result"].get("file"):
+            if (d / "clips" / str(claim["result"].get("file"))).is_file():
+                cached_out = {"file": claim["result"].get("file"), "cover": claim["result"].get("cover", "")}
+        elif claim.get("state") == "in_progress" and not claim.get("claimed"):
+            return                      # the same render is already running somewhere else
+        if cached_out is None:
+            try:
+                out = render.render_clip(src, d / "clips", clip["id"], local, near, job["width"], job["height"], extras=extras)
+            except Exception as re:  # noqa: BLE001
+                idempotency.finish("render", render_key, "failed", result={"error_code": error_types.classify_exception(re)},
+                                   attempt_id=claim.get("attempt_id", ""))
+                raise
+            idempotency.finish("render", render_key, "succeeded", result=out, result_ref=str(out.get("file", "")),
+                               attempt_id=claim.get("attempt_id", ""))
+        else:
+            out = cached_out
         if clip.get("status") == "error":
             return
         # warnings to see before posting: no sound, too quiet or crackling, a black or frozen picture (never fails a clip)
         checks = clipcheck.check(d / "clips" / out["file"], local["end"] - local["start"], src, local["start"]) if CLIP_CHECKS else []
-        clip.update(out, status="done", version=clip.get("version", 0) + 1, error=None, checks=checks)
+        clip.update(out, status="done", version=target_version, error=None, checks=checks)
+        workflow.record_qc(job, clip, checks)
+        if clip.get("brand_kit"):
+            bk = clip["brand_kit"]
+            try:
+                workflow.update_provenance(workflow.run_id_for(job), brand_kit_id=bk.get("id", ""),
+                                           brand_kit_hash=bk.get("hash", ""), brand_rules_version=bk.get("rules_version", 0),
+                                           brand_rules_hash=bk.get("rules_hash", ""))
+            except Exception:  # noqa: BLE001 - provenance must never stop a clip
+                pass
         post = {k: clip[k] for k in ("title", "description", "hashtags", "hook", "start", "end", "score")}
+        if clip.get("brand_kit"):
+            post["brand_kit"] = clip["brand_kit"]
+            post["template"] = clip.get("template", "")
+            post["watermark_text"] = clip.get("watermark_text", "")
         (d / "clips" / f"{clip['id']}.json").write_text(json.dumps(post, indent=1), encoding="utf-8")
         if clip["version"] == 1:
             clip.setdefault("made_at", time.time())
@@ -1413,6 +1559,10 @@ def _run_moments(job, wins, game, notes, t0):
             clip.update(look=o["look"], template=o.get("template", ""))
         if o.get("watermark"):
             clip["watermark"] = True
+        if o.get("watermark_text"):
+            clip["watermark_text"] = o["watermark_text"]
+        if o.get("brand_kit"):
+            clip["brand_kit"] = dict(o["brand_kit"])
         if o.get("hook_text"):
             clip["hook"] = o["hook_text"]
         if o.get("description_text"):
@@ -1438,6 +1588,8 @@ def _run_moments(job, wins, game, notes, t0):
         if face:
             clip["facecam"] = face
         job["clips"].append(clip)
+        if len(job["clips"]) == 1:
+            workflow.advance_job(job, "CLIP_PLAN_READY", message="Clip plan ready")
         save(job)
         _check_stop(job)
         cw = clean.words(words_all) if o.get("clean") else words_all
@@ -1493,6 +1645,7 @@ def _run_job(job):
         _set(job, status="running", stage="Getting the video again", progress=0.05, error=None, clips=[], done_blocks=0)
     else:
         _set(job, status="running", stage="Getting the audio", progress=0.03, error=None, clips=[], ai={}, done_blocks=0)
+    workflow.advance_job(job, "DOWNLOAD_PENDING", message="Preparing the source media")
     speech = o.get("lang") if fetch_model.known(o.get("lang")) else fetch_model.DEFAULT   # the language spoken
     if not forcing:
         if speech == fetch_model.DEFAULT and not transcribe.model_ready() and not transcribe.REMOTE:
@@ -1513,6 +1666,7 @@ def _run_job(job):
         if meta["is_live"]:
             raise HandedToLive(_start_live_from_link(job, src["url"], meta))
         _set(job, title=meta["title"], uploader=meta["uploader"], duration=meta["duration"])
+        workflow.record_source(job, info={"duration": meta.get("duration") or 0})
         if not job.get("thumb") and media.save_thumb(d, url=src["url"]):
             _set(job, thumb=True)
         wins = _moment_windows(job, meta, notes)
@@ -1534,12 +1688,16 @@ def _run_job(job):
 
         audio_file = media.download_audio(src["url"], d, got, start=o.get("range_start"), end=o.get("range_end"),
                                           check=lambda: _check_stop(job))
+        workflow.record_source(job, info={"duration": job.get("duration") or 0})
+        workflow.advance_job(job, "DOWNLOADED", message="Source media downloaded")
     else:
         pieces, audio_file = False, Path(src["path"])
         info = media.probe(audio_file)
         if info["duration"] > config.MAX_VIDEO_HOURS * 3600:
             raise RuntimeError(f"That video is longer than {config.MAX_VIDEO_HOURS:g} hours, which is the limit.")
         _set(job, source_path=str(audio_file), width=info["width"], height=info["height"], duration=info["duration"])
+        workflow.record_source(job, info=info, path=audio_file)
+        workflow.advance_job(job, "DOWNLOADED", message="Source media checked")
         if not job.get("thumb") and media.save_thumb(d, video=audio_file):
             _set(job, thumb=True)
         wins = _moment_windows(job, info, notes)
@@ -1576,6 +1734,7 @@ def _run_job(job):
                 if path:
                     info = media.probe(path)
                     job.update(source_path=str(path), width=info["width"], height=info["height"])
+                    workflow.record_source(job, info=info, path=path)
                 vstate["path"] = path
             return vstate["path"]
 
@@ -1623,6 +1782,10 @@ def _run_job(job):
     # made. ("Clip anyway" keeps what the first run found.)
     if not forcing:
         job["lang"] = yt[1] if yt else speech
+    model_name, model_version = _transcript_meta(job, bool(yt), speech)
+    job["transcript_model"], job["transcript_version"] = model_name, model_version
+    workflow.advance_job(job, "TRANSCRIPTION_PENDING", message="Transcribing the source")
+    workflow.note_transcript(job, job.get("transcript_from") or ("youtube" if yt else "own"), model_name, model_version)
     # A clip found with YouTube's transcript gets its on-screen words from our own model, when there is one here
     # for the language YouTube says was spoken (English always; others once they are downloaded).
     yt_code = (yt[1].lower().split("-")[0] if yt else "")
@@ -1732,6 +1895,10 @@ def _run_job(job):
                 c.update(look=o["look"], template=o.get("template", ""))
             if o.get("watermark"):
                 c["watermark"] = True
+            if o.get("watermark_text"):
+                c["watermark_text"] = o["watermark_text"]
+            if o.get("brand_kit"):
+                c["brand_kit"] = dict(o["brand_kit"])
             if o.get("hook_text"):        # the person's own big text, on every clip, in place of the AI's
                 c["hook"] = o["hook_text"]
             if o.get("description_text"):  # ...and their own description, exactly as written
@@ -1752,6 +1919,8 @@ def _run_job(job):
             if face:
                 c["facecam"] = face
             job["clips"].append(c)
+            if len(job["clips"]) == 1:
+                workflow.advance_job(job, "CLIP_PLAN_READY", message="Clip plan ready")
             futures.append((renders.submit(ctx.bind(make), c, list(words)), c))
         job["ai"] = {"model": model, "tokens": tokens, "note": "", "log": notes[-5:]}
         job["done_blocks"] = bi + 1       # a restart from here on carries on with the next part
@@ -1844,6 +2013,11 @@ def _worker(quick_only=False):
             creators.log(job["creator"], f"Video stopped: {job.get('title') or ''}")
         except Exception as e:  # noqa: BLE001
             (Path(job["dir"]) / "error.log").write_text(traceback.format_exc(), encoding="utf-8")
+            code = error_types.classify_exception(e)
+            workflow.advance_job(job, "MANUAL_REVIEW", error_code=code,
+                                 message=safe.friendly(e, 200), artifact_id="")
+            events.emit("workflow_failed", user_id=job.get("user", ""), run_id=workflow.run_id_for(job),
+                        error_code=code, detail=safe.friendly(e, 200))
             if kind == "job":
                 for c in job["clips"]:
                     if c.get("status") in ("queued", "rendering"):

@@ -23,9 +23,11 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 
 from . import admin as admins
-from . import campaigns, discover
+from . import campaign_rules, campaigns, discover
 from . import account, load, shortcut, updates
-from . import (accounts, ai, alerts, auth, brain, brands, config, creators, ctx, curation, db,
+from . import (accounts, agenttools, ai, alerts, analytics, approvals, auth, brain, brand_kits, branding, brands, config,
+               profile_updates,
+               creators, ctx, curation, db, drive,
                facecam_detect, jobs, layouts, live, media, posting, profiles, render, safe,
                styling, subtitles, templates, transcribe, usage, whop, earnings, storage)
 
@@ -88,6 +90,15 @@ def whats_new_page():
 @app.on_event("startup")
 def _startup():
     db.init()
+    try:
+        from . import safety as _safety
+        _cfg = _safety.validate_config()
+        for _w in _cfg.get("warnings", []):
+            print("\n  Config warning: " + _w, flush=True)
+        for _e in _cfg.get("errors", []):
+            print("\n  Config error: " + _e, flush=True)
+    except Exception:  # noqa: BLE001 - startup validation must never stop the app
+        pass
     if config.RELEASE_NOTICE:
         threading.Thread(target=_tell_release, daemon=True).start()
     for f in (config.TMP_DIR / "uploads").glob("*"):      # uploads cut short by a restart
@@ -109,9 +120,18 @@ def _startup():
     jobs.start()
     live.start()
     posting.start()
+    from . import agentloop
+    agentloop.start()               # moves in-app agent runs while the server is on
     updates.note_version(used_before=any(config.USERS_DIR.glob("*/*")))
     updates.start(idle=_nothing_running)   # looks for a newer PeakCut every minute, in the background
+    campaigns.start()               # refreshes Content Rewards campaigns every 30 minutes, in the background
+    drive.start()                   # saves clips and the daily report to Google Drive, in the background
     discover.warm_up()
+    try:
+        from . import operations as _operations
+        _operations.start()
+    except Exception:  # noqa: BLE001 - optional patrol must never stop the app
+        pass
 
 
 # ================================================================ the gate: who is asking, and are they allowed
@@ -133,10 +153,12 @@ class Gate:
             resp = RedirectResponse(redirect, 303, headers=no_keep) if redirect else JSONResponse({"detail": msg}, status, headers=no_keep)
             await resp(scope, receive, send)
 
-        # No agent may use the owner's browser session or read raw credentials. Until scoped service tokens exist,
-        # anything presenting itself as an agent is refused unless the owner has explicitly allowed it.
-        if not config.AGENT_ACCESS and (req.headers.get("x-agent-token") or req.headers.get("x-peakcut-agent")):
-            return await deny(403, "Agent access is off. The owner can turn it on for a later phase.")
+        # An agent uses a token of its own, never the owner's browser session, and only at /api/agent/v1/.
+        # Anywhere else an agent header is refused: no agent reads the dashboard's data or the owner's keys.
+        agent_path = path.startswith(agenttools.PATH)
+        if not agent_path and not config.AGENT_ACCESS and (req.headers.get("x-agent-token")
+                                                          or req.headers.get("x-peakcut-agent")):
+            return await deny(403, "Agent access is off. Use an agent token at /api/agent/v1/ instead.")
         if method not in ("GET", "HEAD", "OPTIONS"):
             if not _from_here(req):
                 return await deny(403, "Cross-site requests are not allowed.")
@@ -249,6 +271,22 @@ class Gate:
                     h.append((b"x-robots-tag", b"noindex, nofollow"))
             await send(message)
 
+        if agent_path:
+            # A token is the whole identity here: no cookie, no sign-in. The token belongs to one user, and
+            # only server.py's agent routes can be reached this way.
+            if not config.ACCOUNTS and not _own_address(req.headers.get("host", "")):
+                return await deny(403, "Open Cut it by Ai With Atif by its own address.")
+            who = await run_in_threadpool(agenttools.identify, req.headers.get("x-agent-token", ""))
+            if not who:
+                return await deny(401, "That agent token is missing, wrong, or turned off.")
+            who_token = agenttools._who.set(who)
+            uid_token = ctx._uid.set(who["user_id"])
+            try:
+                return await self.inner(scope, receive, send_with_headers)
+            finally:
+                ctx._uid.reset(uid_token)
+                agenttools._who.reset(who_token)
+
         token = ctx._uid.set(user.id if user else None)
         try:
             if user and path == "/api/sync" and method == "GET":
@@ -278,6 +316,39 @@ class Compress:
 
 
 app.add_middleware(Compress)
+
+
+class RequestId:
+    """Gives each web request a correlation id for the ops log, and echoes it back in x-request-id."""
+
+    def __init__(self, app):
+        self.inner = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.inner(scope, receive, send)
+        raw = ""
+        for k, v in scope.get("headers") or []:
+            if k.lower() == b"x-request-id":
+                raw = v.decode("latin-1", "ignore")
+                break
+        rid = re.sub(r"[^A-Za-z0-9_.:-]", "", raw)[:40] or os.urandom(6).hex()
+        token = ctx.set_request_id(rid)
+
+        async def send_rid(message):
+            if message["type"] == "http.response.start":
+                h = message.setdefault("headers", [])
+                if not any(k.lower() == b"x-request-id" for k, _ in h):
+                    h.append((b"x-request-id", rid.encode("latin-1")))
+            await send(message)
+
+        try:
+            return await self.inner(scope, receive, send_rid)
+        finally:
+            ctx.reset_request_id(token)
+
+
+app.add_middleware(RequestId)
 
 
 class HeadAsGet:
@@ -596,15 +667,40 @@ def update_get(request: Request):
 
 @app.get("/healthz")
 def healthz(request: Request):
-    with db.engine.connect() as c:
-        c.execute(sa.text("select 1"))
+    from . import safety as _safety
+    try:
+        with db.engine.connect() as c:
+            c.execute(sa.text("select 1"))
+    except Exception:
+        raise HTTPException(503, "Database is not reachable.")
+    comps = {"database": "ok", "posting_mode": _safety.publish_mode(), "test_mode": _safety.test_mode(),
+             "worker": "ok" if getattr(posting, "_loop_ok", True) else "off"}
+    try:
+        free = shutil.disk_usage(str(config.DATA_DIR)).free / 1e9
+        reserve = float(config.env("PEAKCUT_STORAGE_RESERVE_GB", "1") or 1)
+        comps["storage"] = {"free_gb": round(free, 2), "status": "ok" if free > reserve else "low"}
+    except Exception:
+        comps["storage"] = {"status": "unknown"}
+    try:
+        from . import drive as _drive
+        comps["drive"] = "connected" if _drive.connected() else ("ready" if _drive.ready() else "off")
+    except Exception:
+        comps["drive"] = "unknown"
+    try:
+        from . import campaigns as _campaigns
+        st = _campaigns.status() or {}
+        comps["campaign_fetcher"] = {"status": "ok" if st.get("ok") else ("off" if not st.get("enabled") else "error"),
+                                     "last_checked_text": st.get("last_checked_text") or ""}
+    except Exception:
+        comps["campaign_fetcher"] = {"status": "unknown"}
+    base = {"ok": True, "components": comps}
     # From inside the server only (no proxy in between): what is running, so a restart is never done blind. Loading
     # the job files in another process can't tell: it reads every live recording as already paused.
     if request.client and request.client.host in ("127.0.0.1", "::1") and not request.headers.get("x-forwarded-for"):
         busy = [j for j in jobs.all_jobs() if j["status"] in ("queued", "running")]
-        return {"ok": True, "live": len(live.active()), "videos": len(busy),
+        return {**base, "live": len(live.active()), "videos": len(busy),
                 "clips_waiting": sum(1 for j in jobs.all_jobs() for k in j.get("clips", []) if k.get("status") in ("queued", "rendering"))}
-    return {"ok": True}
+    return base
 
 
 @app.get("/brand/{name}")
@@ -993,10 +1089,18 @@ def create_from_link(body: dict = Body(...)):
     creator = str(body.get("creator") or "") or None
     if creator and not creators.get(creator):
         raise HTTPException(404, "No such streamer")
+    opts = body.get("options") if isinstance(body.get("options"), dict) else {}
+    allow_dup = bool(body.get("allow_duplicate")) or bool(opts.get("allow_duplicate"))
     try:
         with _create_lock:
+            if not allow_dup:
+                already = jobs.active_url_job(url)
+                if already:
+                    return {**jobs.public(already), "duplicate": True,
+                            "message": "That link is already being clipped. Wait for it to finish, or resend with "
+                                       "allow_duplicate to make another job on purpose."}
             _job_slots()
-            job = jobs.create({"type": "url", "url": url, "name": url}, body.get("options") or {}, creator=creator)
+            job = jobs.create({"type": "url", "url": url, "name": url}, opts, creator=creator)
     except (ValueError, TypeError) as e:
         raise HTTPException(400, str(e) if isinstance(e, ValueError) else "Those options aren't valid.")
     seen = media._PREVIEWS.get(url)  # already looked up while the user was typing: show it straight away
@@ -1364,6 +1468,227 @@ def save_caption_brand(body: dict = Body(...)):
         return saved
     except ValueError as e:
         raise HTTPException(400, str(e))
+
+
+@app.get("/api/branding")
+def get_branding(scope: str = "default", key: str = "", campaign_key: str = "", creator_id: str = ""):
+    """Saved branding profiles, plain text ideas and style choices. Changes nothing."""
+    _throttle("branding:" + ctx.uid(), 60, 60)
+    try:
+        return branding.info(scope=scope, key=key, campaign_key=campaign_key, creator_id=creator_id)
+    except LookupError:
+        raise HTTPException(404, "That campaign, streamer or account is not saved here.")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(503, "Couldn't load branding just now: " + safe.friendly(e, 200))
+
+
+@app.put("/api/branding")
+def save_branding(body: dict = Body(...)):
+    """Save the owner's branding profile for the default, one campaign, one streamer or one account."""
+    _need_verified()
+    _throttle("brandingsave:" + ctx.uid(), 30, 60)
+    try:
+        profile = branding.save_profile(scope=body.get("scope") or "default", key=body.get("key") or "", data=body)
+        return {**branding.info(scope=profile["scope"], key=profile["key"]), "saved": profile["id"]}
+    except LookupError:
+        raise HTTPException(404, "That campaign, streamer or account is not saved here.")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(503, "Couldn't save branding just now: " + safe.friendly(e, 200))
+
+
+@app.delete("/api/branding")
+def clear_branding(scope: str = "default", key: str = ""):
+    """Remove one saved branding profile."""
+    _need_verified()
+    _throttle("brandingclear:" + ctx.uid(), 30, 60)
+    try:
+        profile = branding.clear_profile(scope=scope, key=key)
+        return {"ok": True, "profile": profile, "profiles": branding.all_profiles()}
+    except LookupError:
+        raise HTTPException(404, "There is no saved branding profile for that target.")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(503, "Couldn't clear branding just now: " + safe.friendly(e, 200))
+
+
+@app.get("/api/brand-kits")
+def list_brand_kits(campaign_key: str = ""):
+    """Campaign brand kits already made, and what each platform can do to a profile. Changes nothing."""
+    _throttle("brandkits:" + ctx.uid(), 60, 60)
+    try:
+        return {"kits": brand_kits.list_kits(campaign_key=campaign_key),
+                "capabilities": brand_kits.profile_capabilities()}
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(503, "Couldn't load brand kits just now: " + safe.friendly(e, 200))
+
+
+@app.post("/api/brand-kits")
+def create_brand_kit(body: dict = Body(...)):
+    """Draft and validate a brand kit for a campaign from its exact rules, a guide and owner input."""
+    _need_verified()
+    _throttle("brandkitnew:" + ctx.uid(), 20, 60)
+    body = body or {}
+    try:
+        kit = brand_kits.create(campaign_key=str(body.get("campaign_key") or ""),
+                                account_id=str(body.get("account_id") or ""),
+                                brand_guide_text=str(body.get("brand_guide_text") or ""),
+                                owner_input=body.get("owner_input") if isinstance(body.get("owner_input"), dict) else {},
+                                platform=str(body.get("platform") or ""))
+        return {"kit": brand_kits.preview(kit)}
+    except LookupError:
+        raise HTTPException(404, "That campaign or account is not saved here.")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(503, "Couldn't make a brand kit just now: " + safe.friendly(e, 200))
+
+
+@app.get("/api/brand-kits/{kid}")
+def get_brand_kit(kid: str):
+    """One brand kit with its validation, provenance and manual steps. Changes nothing."""
+    _throttle("brandkit:" + ctx.uid(), 80, 60)
+    try:
+        return {"kit": brand_kits.preview(brand_kits.get(kid))}
+    except LookupError:
+        raise HTTPException(404, "No such brand kit.")
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(503, "Couldn't load that brand kit just now: " + safe.friendly(e, 200))
+
+
+@app.post("/api/brand-kits/{kid}/edit")
+def edit_brand_kit(kid: str, body: dict = Body(...)):
+    """Owner edits the generated fields. The kit returns to review and any old approval is cleared."""
+    _need_verified()
+    body = body or {}
+    changes = body.get("changes") if isinstance(body.get("changes"), dict) else {
+        k: v for k, v in body.items() if k not in ("note", "changes")}
+    try:
+        return {"kit": brand_kits.edit(kid, changes, note=str(body.get("note") or ""))}
+    except LookupError:
+        raise HTTPException(404, "No such brand kit or account.")
+    except ValueError as e:
+        raise HTTPException(409, str(e))
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(503, "Couldn't edit that brand kit just now: " + safe.friendly(e, 200))
+
+
+@app.post("/api/brand-kits/{kid}/reject")
+def reject_brand_kit(kid: str, body: dict = Body(None)):
+    """Owner rejects this kit version. Editing it later makes a fresh needs_review version."""
+    _need_verified()
+    try:
+        return {"kit": brand_kits.reject(kid, note=str((body or {}).get("note") or ""))}
+    except LookupError:
+        raise HTTPException(404, "No such brand kit.")
+    except ValueError as e:
+        raise HTTPException(409, str(e))
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(503, "Couldn't reject that brand kit just now: " + safe.friendly(e, 200))
+
+
+@app.get("/api/brand-kits/{kid}/asset/{name}")
+def brand_kit_asset(kid: str, name: str):
+    """A generated preview image for one brand kit. Only the owner's session reaches this route."""
+    _throttle("brandkitasset:" + ctx.uid(), 120, 60)
+    try:
+        path = brand_kits.asset_path(kid, name)
+    except LookupError:
+        raise HTTPException(404, "No such brand-kit preview image.")
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(503, "Couldn't load that preview image: " + safe.friendly(e, 200))
+    media = "image/svg+xml" if path.suffix.lower() == ".svg" else "image/png"
+    return FileResponse(path, media_type=media, headers={"Cache-Control": "private, no-cache"})
+
+
+@app.post("/api/brand-kits/{kid}/approve")
+def approve_brand_kit(kid: str, body: dict = Body(None)):
+    """Owner approval of this exact kit hash and campaign rule version. Only the owner's session reaches it."""
+    _need_verified()
+    try:
+        return {"kit": brand_kits.approve(kid, note=str((body or {}).get("note") or ""))}
+    except LookupError:
+        raise HTTPException(404, "No such brand kit.")
+    except ValueError as e:
+        raise HTTPException(409, str(e))
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(503, "Couldn't approve that brand kit just now: " + safe.friendly(e, 200))
+
+
+@app.post("/api/brand-kits/{kid}/apply")
+def apply_brand_kit(kid: str, body: dict = Body(None)):
+    """After owner approval: pass the look to the clipper and return manual profile steps. No social API is called."""
+    _need_verified()
+    try:
+        return {"kit": brand_kits.apply(kid, note=str((body or {}).get("note") or ""),
+                                        account_id=str((body or {}).get("account_id") or ""))}
+    except PermissionError as e:
+        raise HTTPException(403, str(e))
+    except LookupError:
+        raise HTTPException(404, "No such brand kit or account.")
+    except ValueError as e:
+        raise HTTPException(409, str(e))
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(503, "Couldn't apply that brand kit just now: " + safe.friendly(e, 200))
+
+
+@app.post("/api/brand-kits/{kid}/profile-update/preview")
+def preview_brand_kit_profile_update(kid: str, body: dict = Body(None)):
+    """Show current and proposed YouTube profile fields, source, campaign rule version and OAuth state. No write."""
+    _need_verified()
+    _throttle("profileupdateprev:" + ctx.uid(), 30, 60)
+    body = body or {}
+    try:
+        return {"kit": profile_updates.dry_run(kid, account_id=str(body.get("account_id") or ""))}
+    except PermissionError as e:
+        raise HTTPException(403, str(e))
+    except LookupError:
+        raise HTTPException(404, "No such brand kit or account.")
+    except ValueError as e:
+        raise HTTPException(409, str(e))
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(503, "Couldn't preview that profile update just now: " + safe.friendly(e, 200))
+
+
+@app.post("/api/brand-kits/{kid}/profile-update/apply")
+def apply_brand_kit_profile_update(kid: str, body: dict = Body(None)):
+    """Apply only the exact owner-approved YouTube fields after a fresh preview. Verified fields become applied."""
+    _need_verified()
+    _throttle("profileupdateapply:" + ctx.uid(), 10, 60)
+    body = body or {}
+    fields = body.get("approved_fields")
+    if fields is None:
+        fields = body.get("fields")
+    try:
+        return {"kit": profile_updates.apply(kid, fields if fields is not None else [],
+                                             str(body.get("preview_hash") or ""),
+                                             account_id=str(body.get("account_id") or ""))}
+    except PermissionError as e:
+        raise HTTPException(403, str(e))
+    except LookupError:
+        raise HTTPException(404, "No such brand kit or account.")
+    except ValueError as e:
+        raise HTTPException(409, str(e))
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(503, "Couldn't update that profile just now: " + safe.friendly(e, 200))
+
+
+@app.get("/api/branding/check")
+def check_branding(job_id: str = ""):
+    """Compare a video's clips with the saved branding profile for its campaign, streamer or account."""
+    _throttle("brandingcheck:" + ctx.uid(), 60, 60)
+    try:
+        return branding.check(job_id=job_id)
+    except LookupError:
+        raise HTTPException(404, "That video is not saved here.")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(503, "Couldn't check branding just now: " + safe.friendly(e, 200))
 
 
 @app.get("/api/jobs/{jid}/clips/{cid}/subtitles")
@@ -1781,12 +2106,58 @@ def discover_search(q: str = ""):
 
 @app.get("/api/campaigns")
 def campaign_list():
-    """Clipping campaigns to earn from (read from Content Rewards' public page, kept 30 minutes)."""
+    """Clipping campaigns to earn from (read from Content Rewards' public page, refreshed in the background)."""
     _throttle("camp:" + ctx.uid(), 30, 60)
     try:
-        return {"campaigns": campaigns.listing(), "source": campaigns.SOURCE}
+        rows = campaigns.listing()
     except Exception:  # noqa: BLE001
         raise HTTPException(503, "Couldn't load the campaigns just now. Try again in a few minutes.")
+    st = campaigns.status()
+    return {"campaigns": rows, "source": campaigns.SOURCE,
+            "last_checked": st["last_checked_text"], "checked_ok": st["ok"], "check_error": st["error"]}
+
+
+@app.post("/api/campaigns/refresh")
+def campaign_refresh():
+    """Check Content Rewards now. The background loop also checks every 30 minutes."""
+    _throttle("campref:" + ctx.uid(), 6, 60)
+    try:
+        st = campaigns.refresh()
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(503, "Couldn't check the campaign list just now: " + safe.friendly(e, 200))
+    if not st.get("ok"):
+        raise HTTPException(503, "Couldn't check the campaign list just now: " + (st.get("error") or "the page didn't answer."))
+    return st
+
+
+@app.get("/api/campaigns/intelligence")
+def campaign_intelligence(top: int = 5, platform: str = "", min_score: str = "", max_effort: str = "",
+                          no_application: bool = False, source: str = "", deep: bool = False):
+    """The owner's view of Campaign Intelligence V2: ranked picks with budget/competition warnings and changes."""
+    from . import campaign_intel
+    _throttle("campint:" + ctx.uid(), 20, 60)
+    try:
+        return campaign_intel.strategy(top=top, deep=deep, platform=platform, min_score=min_score,
+                                       max_effort=max_effort, no_application=no_application, source=source)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(503, "Couldn't work out the campaign plan just now: " + safe.friendly(e, 200))
+
+
+@app.get("/api/sources/discover")
+def sources_discover(campaign_key: str = "", limit: int = 20, campaigns_limit: int = 5):
+    """Candidate source videos and channels for saved campaigns, with a rights guard and duplicate check."""
+    from . import source_discovery
+    _throttle("srcdiscover:" + ctx.uid(), 20, 60)
+    try:
+        return source_discovery.discover(campaign_key=campaign_key, limit=limit, campaigns_limit=campaigns_limit)
+    except LookupError:
+        raise HTTPException(404, "That campaign is not saved here. Evaluate it first, or open My campaigns.")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(503, "Couldn't look for source videos just now: " + safe.friendly(e, 200))
 
 
 @app.get("/api/campaigns/{camp}")
@@ -2029,6 +2400,27 @@ def my_campaign_edit(key: str, body: dict = Body(...)):
     except ValueError as er:
         raise HTTPException(400, str(er))
     return _campaign_done("", None, e, added, "Campaign changed")
+
+
+@app.get("/api/my-campaigns/{key}/rules")
+def my_campaign_rules_get(key: str):
+    """Owner view of this campaign's versioned rules: values, status, required flags and sources."""
+    try:
+        return campaign_rules.summary(key)
+    except Exception:
+        raise HTTPException(404, "That campaign isn't in your campaigns any more.")
+
+
+@app.put("/api/my-campaigns/{key}/rules")
+def my_campaign_rules_save(key: str, body: dict = Body(...)):
+    """Save rules by hand or from pasted document text. A new version marks waiting posts stale."""
+    _throttle("ccamp:" + ctx.uid(), 60, 600)
+    try:
+        return campaign_rules.save(key, body)
+    except LookupError:
+        raise HTTPException(404, "That campaign isn't in your campaigns any more.")
+    except ValueError as er:
+        raise HTTPException(400, str(er))
 
 
 @app.delete("/api/my-campaigns/{key}")
@@ -2714,6 +3106,556 @@ def remove_account(aid: str):
     return {"ok": True}
 
 
+# ---------------------------------------------------------------- agents (Phase 2: a controlled door)
+# An agent gets a token, not the owner's sign-in. The token belongs to one user and carries its own permissions
+# (read, or read and jobs:write). Every call is written down, and a repeated idempotency key does the work once.
+@app.get("/api/agents/tokens")
+def agent_token_list():
+    cat = agenttools.catalogue()
+    return {"tokens": agenttools.list_tokens(), "permissions": list(agenttools.SCOPES), "address": agenttools.PATH,
+            "tools": [t["name"] for t in cat], "catalogue": cat}
+
+
+@app.post("/api/agents/tokens")
+def agent_token_new(body: dict = Body(...)):
+    try:
+        return agenttools.create_token(str(body.get("label", "")), body.get("scopes") or ["read"])
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.delete("/api/agents/tokens/{tid}")
+def agent_token_drop(tid: str):
+    try:
+        agenttools.revoke(tid)
+    except agenttools.Refused as e:
+        raise HTTPException(e.status, str(e))
+    return {"ok": True}
+
+
+@app.get("/api/agents/runs")
+def agent_runs_list(limit: int = 50):
+    """What agents asked for, for the owner to read in the dashboard."""
+    return {"runs": agenttools.runs(limit, user=ctx.uid())}
+
+
+@app.get("/api/agent/v1/tools")
+def agent_v1_tools():
+    """What this PeakCut offers an agent, with the arguments each tool takes."""
+    return {"version": 1, "tools": agenttools.catalogue()}
+
+
+@app.post("/api/agent/v1/call")
+def agent_v1_call(body: dict = Body(...)):
+    try:
+        return agenttools.call(str(body.get("tool", "")), body.get("args") or {},
+                               str(body.get("idempotency_key") or ""))
+    except agenttools.Refused as e:
+        raise HTTPException(e.status, str(e))
+
+
+@app.get("/api/agent/v1/runs")
+def agent_v1_runs(limit: int = 50):
+    """This token's own recent calls: what it asked for and what it got."""
+    return {"runs": agenttools.runs(limit)}
+
+
+@app.get("/api/analytics")
+def analytics_get(days: str = "14"):
+    """How posting did: what went out, reported views, best posts and the four money numbers kept apart."""
+    try:
+        return analytics.summary(days=days, user=ctx.uid())
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/api/analytics/refresh")
+def analytics_refresh():
+    """Ask for fresh view counts now, instead of waiting for the monitor loop (every 30 minutes)."""
+    _throttle("views:" + ctx.uid(), 6, 60)
+    try:
+        return posting.refresh_views(ctx.uid())
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(502, "Couldn't check the view counts just now: " + safe.friendly(e, 200))
+
+
+@app.get("/api/publishing/intelligence")
+def publishing_intelligence(days: str = "90"):
+    """Account and queue health, blocked posts, best local posting times and learned suggestions. Changes nothing."""
+    _throttle("pubintel:" + ctx.uid(), 60, 60)
+    try:
+        from . import publish_intel
+        return publish_intel.intelligence(days=days, user=ctx.uid())
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(503, "Couldn't load publishing intelligence just now: " + safe.friendly(e, 200))
+
+
+@app.get("/api/learning")
+def learning_get(days: str = "90"):
+    """What past posts show using only platform-reported views. Reads local data; changes nothing."""
+    try:
+        from . import learning
+        return learning.summary(days=days, user=ctx.uid())
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(503, "Couldn't load performance learning just now: " + safe.friendly(e, 200))
+
+
+@app.post("/api/learning/refresh")
+def learning_refresh(days: str = "90"):
+    """Rebuild and save the local learning profile from current reported post views. It sends nothing."""
+    _need_verified()
+    _throttle("learning:" + ctx.uid(), 12, 60)
+    try:
+        from . import learning
+        return learning.refresh(days=days, user=ctx.uid())
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(503, "Couldn't refresh performance learning just now: " + safe.friendly(e, 200))
+
+
+@app.get("/api/learning/history")
+def learning_history_get(limit: str = "20"):
+    """Versioned learning history with evidence and owner approval status. Reads local data; changes nothing."""
+    try:
+        from . import autonomy
+        return {"history": autonomy.learning_history(limit=int(limit or 20))}
+    except (TypeError, ValueError):
+        raise HTTPException(400, "limit must be a whole number.")
+
+
+@app.post("/api/learning/versioned-refresh")
+def learning_versioned_refresh(body: dict = Body(...)):
+    """Save a versioned learning recommendation. A policy change needs enough evidence and owner approval."""
+    _need_verified()
+    _throttle("learning:" + ctx.uid(), 12, 60)
+    body = body or {}
+    try:
+        from . import autonomy
+        return autonomy.refresh_learning(apply=bool(body.get("apply")), owner_approved=bool(body.get("owner_approved")),
+                                         user=ctx.uid())
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/api/learning/rollback")
+def learning_rollback(body: dict = Body(...)):
+    """Owner rollback of an approved learning update. Keeps an audit row and never touches safety settings."""
+    _need_verified()
+    _throttle("learning:" + ctx.uid(), 12, 60)
+    body = body or {}
+    try:
+        from . import autonomy
+        return autonomy.rollback_learning(to_version=body.get("to_version"), user=ctx.uid())
+    except LookupError:
+        raise HTTPException(404, "No learning version with that number.")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/api/autonomy/settings")
+def autonomy_settings_get():
+    from . import autonomy
+    return {"settings": autonomy.get_settings(), "accounts": autonomy.account_summary(),
+            "profile_kit": autonomy.profile_kit()}
+
+
+@app.put("/api/autonomy/settings")
+def autonomy_settings_put(body: dict = Body(...)):
+    _need_verified()
+    _throttle("autonomy:" + ctx.uid(), 30, 60)
+    try:
+        from . import autonomy
+        return {"settings": autonomy.save_settings(body or {})}
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/api/autonomy/runs")
+def autonomy_runs_get(limit: str = "20"):
+    from . import autonomy
+    return {"runs": autonomy.list_runs(limit=int(limit or 20))}
+
+
+@app.post("/api/autonomy/runs")
+def autonomy_run_new(body: dict = Body(...)):
+    _need_verified()
+    _throttle("autonomy:" + ctx.uid(), 12, 60)
+    from . import autonomy
+    body = body or {}
+    try:
+        run = autonomy.create_run(mode=body.get("mode"), goal=str(body.get("goal") or ""),
+                                  target=body.get("target") if isinstance(body.get("target"), dict) else {})
+        if body.get("advance", True):
+            run = autonomy.advance_run(run["id"])
+        return {"run": run}
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/api/autonomy/runs/{run_id}")
+def autonomy_run_get(run_id: str):
+    from . import autonomy
+    run = autonomy.get_run(run_id)
+    if not run:
+        raise HTTPException(404, "No such run.")
+    return {"run": run}
+
+
+@app.post("/api/autonomy/runs/{run_id}/decide")
+def autonomy_run_decide(run_id: str, body: dict = Body(...)):
+    _need_verified()
+    _throttle("autonomy:" + ctx.uid(), 30, 60)
+    from . import autonomy
+    body = body or {}
+    try:
+        return {"run": autonomy.owner_decide(run_id, approve=bool(body.get("approve")), note=str(body.get("note") or ""))}
+    except LookupError:
+        raise HTTPException(404, "No such run.")
+    except ValueError as e:
+        raise HTTPException(409, str(e))
+
+
+@app.post("/api/autonomy/runs/{run_id}/advance")
+def autonomy_run_advance(run_id: str):
+    _need_verified()
+    from . import autonomy
+    try:
+        return {"run": autonomy.advance_run(run_id)}
+    except LookupError:
+        raise HTTPException(404, "No such run.")
+
+
+@app.get("/api/autonomy/report")
+def autonomy_report_get(date: str = ""):
+    from . import autonomy
+    rep = autonomy.daily_report(date=date or None)
+    return {"date": rep.get("date"), "summary": rep.get("summary"), "sheet_names": rep.get("sheet_names"),
+            "sheets": rep.get("sheets")}
+
+
+@app.get("/api/revenue")
+def revenue_get():
+    """Estimated, confirmed and paid money kept apart, with a row per campaign and evidence details."""
+    _throttle("revenue:" + ctx.uid(), 60, 60)
+    try:
+        from . import revenue
+        return revenue.summary(user=ctx.uid())
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(503, "Couldn't load revenue just now: " + safe.friendly(e, 200))
+
+
+@app.post("/api/revenue/import")
+def revenue_import(body: dict = Body(...)):
+    """Import confirmed/paid records from an owner CSV. Rows need a reference, date and amount; nothing is guessed."""
+    _need_verified()
+    _throttle("revimport:" + ctx.uid(), 20, 60)
+    rows = body.get("rows") if isinstance(body, dict) else None
+    text = body.get("csv") if isinstance(body, dict) else None
+    try:
+        from . import revenue
+        return revenue.import_statement(csv_text=text, rows=rows, user=ctx.uid())
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(503, "Couldn't import the statement just now: " + safe.friendly(e, 200))
+
+
+@app.get("/api/operations")
+def operations_get():
+    """What needs the owner now, plus the daily operations report. Changes nothing."""
+    _throttle("ops:" + ctx.uid(), 60, 60)
+    try:
+        from . import operations
+        return operations.status(user=ctx.uid())
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(503, "Couldn't load operations just now: " + safe.friendly(e, 200))
+
+
+@app.get("/api/operations/plan")
+def operations_plan_get(account: str = "", limit: int = 5):
+    """Safe next campaign steps per connected account from saved campaigns and source candidates."""
+    _throttle("opsplan:" + ctx.uid(), 60, 60)
+    try:
+        from . import operations
+        return operations.plan(account=account, limit=limit, user=ctx.uid())
+    except LookupError:
+        raise HTTPException(404, "No connected account with that id.")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(503, "Couldn't build the operations plan just now: " + safe.friendly(e, 200))
+
+
+@app.post("/api/operations/patrol")
+def operations_patrol():
+    """Refresh the local learning profile and save a patrol report. Starts, approves and publishes nothing."""
+    _need_verified()
+    _throttle("opspatrol:" + ctx.uid(), 12, 60)
+    try:
+        from . import operations
+        return operations.patrol(user=ctx.uid())
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(503, "Couldn't run the patrol just now: " + safe.friendly(e, 200))
+
+
+@app.get("/api/agent-overview")
+def agent_overview():
+    """One read for the agent Overview screen: pipeline counts, services and the queue to watch."""
+    from . import agentloop, campaign_intel
+    uid = ctx.uid()
+    today = time.strftime("%Y-%m-%d", time.localtime())
+    try:
+        st = campaigns.status()
+    except Exception:  # noqa: BLE001
+        st = {}
+    try:
+        my_camps = creators.lib_all()
+    except Exception:  # noqa: BLE001
+        my_camps = []
+    try:
+        new_today = sum(1 for r in campaign_intel.saved(limit=200)
+                        if time.strftime("%Y-%m-%d", time.localtime(float(r.get("first_seen") or 0))) == today)
+    except Exception:  # noqa: BLE001
+        new_today = 0
+    try:
+        accs = accounts.list_accounts()
+    except Exception:  # noqa: BLE001
+        accs = []
+    try:
+        all_jobs = jobs.list_jobs()
+    except Exception:  # noqa: BLE001
+        all_jobs = []
+    making = sum(1 for j in all_jobs if j.get("status") in ("queued", "running", "live"))
+    clips_today = sum(1 for j in all_jobs for k in (j.get("clips") or [])
+                      if k.get("status") == "done"
+                      and time.strftime("%Y-%m-%d", time.localtime(float(k.get("made_at") or j.get("created") or 0))) == today)
+    try:
+        aps = approvals.list_for(user=uid, limit=200)
+    except Exception:  # noqa: BLE001
+        aps = []
+    try:
+        an = analytics.summary(days=14, user=uid)
+    except Exception:  # noqa: BLE001
+        an = {}
+    try:
+        ov = posting.overview()
+    except Exception:  # noqa: BLE001
+        ov = {}
+    try:
+        q = posting.queue(limit=30)
+    except Exception:  # noqa: BLE001
+        q = []
+    try:
+        runs = agentloop.list_runs(limit=20)
+    except Exception:  # noqa: BLE001
+        runs = []
+    try:
+        drv = drive.public_status(uid)
+    except Exception:  # noqa: BLE001
+        drv = {}
+    try:
+        ai_ready = bool(ai.ready())
+    except Exception:  # noqa: BLE001
+        ai_ready = False
+    published = an.get("posts") or {}
+    views = an.get("views") or {}
+    today_ts = time.mktime(time.strptime(today, "%Y-%m-%d"))
+    recent_runs = [{k: r.get(k) for k in ("id", "goal", "state", "stage", "stage_title", "account_name",
+                                          "platform_label", "job_id", "reason", "gate", "created_at", "updated_at")}
+                   for r in runs[:6]]
+    return {
+        "today": today,
+        "campaigns": {"found": int(st.get("count") or 0), "new_today": new_today,
+                      "last_checked": st.get("last_checked") or 0,
+                      "last_checked_text": st.get("last_checked_text") or "",
+                      "ok": bool(st.get("ok")), "error": st.get("error") or "",
+                      "enabled": bool(st.get("enabled")), "every": st.get("every") or 1800,
+                      "followed": len(my_camps),
+                      "followed_ready": sum(1 for e in my_camps if e.get("ready", True))},
+        "content": {"videos_making": making, "clips_today": clips_today,
+                    "creators": len(creators.all_creators()),
+                    "runs_active": sum(1 for r in runs if r.get("state") == "running"),
+                    "runs_waiting": sum(1 for r in runs if r.get("state") == "waiting"),
+                    "runs_paused": sum(1 for r in runs if r.get("state") == "paused"),
+                    "runs_total": len(runs)},
+        "approvals": {"waiting": sum(1 for a in aps if a.get("state") == "waiting"),
+                      "approved_today": sum(1 for a in aps if a.get("state") == "approved"
+                                            and float(a.get("decided_at") or 0) >= today_ts)},
+        "publishing": {"waiting": int(published.get("waiting") or 0),
+                       "posted_today": sum(1 for p in q if p.get("status") == "posted"
+                                           and time.strftime("%Y-%m-%d", time.localtime(float(p.get("posted_at") or 0))) == today),
+                       "posted_total": posting.posted(),
+                       "failed": int(published.get("failed") or 0),
+                       "paused": bool(ov.get("paused"))},
+        "monitor": {"views_total": int(views.get("reported_total") or 0),
+                    "posts_reported": int(views.get("posts_reported") or 0),
+                    "posts_not_reported": int(views.get("posts_not_reported") or 0),
+                    "posted": int(published.get("posted") or 0),
+                    "earnings": an.get("earnings") or {},
+                    "daily": an.get("daily") or [], "top": an.get("top") or []},
+        "services": {"ai_ready": ai_ready, "accounts": len(accs), "analytics_every_min": 30,
+                     "drive": drv},
+        "runs": recent_runs,
+        "queue": q,
+    }
+
+
+# ---------------------------------------------------------------- approvals (Phase 6: before publishing)
+# An agent asks; only the owner answers. These routes are on the dashboard's own address, and the gate sends an
+# agent token only to /api/agent/v1/, so no token can approve its own request.
+@app.get("/api/approvals")
+def approvals_list(state: str = ""):
+    return {"approvals": approvals.list_for(state, user=ctx.uid())}
+
+
+def _approval_answer(aid: str, approve: bool, body) -> dict:
+    try:
+        out = approvals.decide(aid, approve, note=str((body or {}).get("note") or ""))
+    except LookupError:
+        raise HTTPException(404, "No such approval request.")
+    except ValueError as e:
+        raise HTTPException(409, str(e))
+    from . import agentloop
+    agentloop.wake()                # a waiting agent run can go on now
+    return out
+
+
+@app.post("/api/approvals/{aid}/withdraw")
+def approvals_withdraw(aid: str, body: dict = Body(None)):
+    """The owner takes back an auto-approved clip before it goes out. Only the owner's session can ask."""
+    try:
+        return approvals.withdraw(aid, note=str((body or {}).get("note") or ""))
+    except LookupError:
+        raise HTTPException(404, "No such approval request.")
+    except ValueError as e:
+        raise HTTPException(409, str(e))
+
+
+@app.post("/api/approvals/{aid}/approve")
+def approvals_approve(aid: str, body: dict = Body(None)):
+    return _approval_answer(aid, True, body)
+
+
+@app.post("/api/approvals/{aid}/reject")
+def approvals_reject(aid: str, body: dict = Body(None)):
+    return _approval_answer(aid, False, body)
+
+
+# ---------------------------------------------------------------- in-app agent loop (Automation tab)
+# The owner's own loop: one policy per social account, runs, stop and approve-start. These sit on the dashboard's
+# own address like approvals, so an agent token cannot reach them.
+@app.get("/api/agent-loop")
+def agent_loop_get():
+    from . import agentloop
+    return {"accounts": accounts.list_accounts(), "policies": agentloop.list_policies(),
+            "runs": agentloop.list_runs(), "stages": agentloop.STAGE_TITLES}
+
+
+@app.put("/api/agent-loop/policy/{account}")
+def agent_loop_policy(account: str, body: dict = Body(...)):
+    from . import agentloop
+    try:
+        return {"policy": agentloop.save_policy(account, body or {})}
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/api/agent-loop/runs")
+def agent_loop_run_new(body: dict = Body(...)):
+    from . import agentloop
+    body = body or {}
+    try:
+        run = agentloop.create_run(account=str(body.get("account") or ""), url=str(body.get("url") or ""),
+                                   job_id=str(body.get("job_id") or ""), campaign_key=str(body.get("campaign_key") or ""),
+                                   creator_id=str(body.get("creator_id") or ""), goal=str(body.get("goal") or ""),
+                                   urls=body.get("urls") if isinstance(body.get("urls"), list) else [],
+                                   job_ids=body.get("job_ids") if isinstance(body.get("job_ids"), list) else [])
+    except LookupError:
+        raise HTTPException(404, "No video with that id.")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"run": run}
+
+
+@app.delete("/api/agent-loop/runs/finished")
+def agent_loop_runs_clear():
+    from . import agentloop
+    return {"removed": agentloop.clear_finished()}
+
+
+@app.post("/api/agent-loop/runs/{run_id}/stop")
+def agent_loop_run_stop(run_id: str):
+    from . import agentloop
+    try:
+        return {"run": agentloop.stop_run(run_id)}
+    except LookupError:
+        raise HTTPException(404, "No such run.")
+    except ValueError as e:
+        raise HTTPException(409, str(e))
+
+
+@app.post("/api/agent-loop/runs/{run_id}/pause")
+def agent_loop_run_pause(run_id: str):
+    from . import agentloop
+    try:
+        return {"run": agentloop.pause_run(run_id)}
+    except LookupError:
+        raise HTTPException(404, "No such run.")
+    except ValueError as e:
+        raise HTTPException(409, str(e))
+
+
+@app.post("/api/agent-loop/runs/{run_id}/resume")
+def agent_loop_run_resume(run_id: str):
+    from . import agentloop
+    try:
+        return {"run": agentloop.resume_run(run_id)}
+    except LookupError:
+        raise HTTPException(404, "No such run.")
+    except ValueError as e:
+        raise HTTPException(409, str(e))
+
+
+@app.post("/api/agent-loop/runs/{run_id}/approve-start")
+def agent_loop_run_approve_start(run_id: str):
+    from . import agentloop
+    try:
+        return {"run": agentloop.approve_start(run_id)}
+    except LookupError:
+        raise HTTPException(404, "No such run.")
+    except ValueError as e:
+        raise HTTPException(409, str(e))
+
+
+# ---------------------------------------------------------------- Google Drive storage (it uses the same Google app)
+@app.get("/oauth/drive/start")
+def drive_connect_start():
+    try:
+        return RedirectResponse(drive.connect_url(), 303)
+    except ValueError as e:
+        return RedirectResponse("/app/settings/storage?drive_error=" + quote(str(e)), 303)
+
+
+@app.get("/oauth/drive/callback")
+def drive_connect_callback(code: str = "", state: str = "", error: str = "", error_description: str = ""):
+    if error or not code:
+        why = "you cancelled" if error == "access_denied" else (error_description or error or "no sign-in code came back")
+        return RedirectResponse("/app/settings/storage?drive_error=" + quote(f"Google Drive was not connected: {why[:160]}."), 303)
+    try:
+        _throttle("connect:" + ctx.uid(), 30, 600)
+        drive.connect_finish(code, state)
+    except HTTPException:
+        raise
+    except Exception as e:  # noqa: BLE001
+        return RedirectResponse("/app/settings/storage?drive_error=" + quote("Google Drive was not connected: " + safe.friendly(e, 300)), 303)
+    return RedirectResponse("/app/settings/storage?drive_connected=1", 303)
+
+
 # ---------------------------------------------------------------- connecting YouTube, Instagram and TikTok
 # Connect sends the browser to the platform's own sign-in page; the platform sends it back here, and the person lands
 # on Settings, Connected apps, with the account added (or a message saying what went wrong).
@@ -2723,13 +3665,15 @@ def _back(**q):
 
 
 @app.get("/oauth/{platform}/start")
-def connect_start(request: Request, platform: str):
+def connect_start(request: Request, platform: str, profile: int = 0):
     if platform not in accounts.PLATFORM_NAMES:
         raise HTTPException(404)
     if not accounts.app_open(platform) and not getattr(_me(request), "is_admin", False):
         return _back(connect_error=f"Connecting {accounts.PLATFORM_NAMES[platform]} isn't open to everyone here yet. An admin can open it in Settings, Connected apps.")
+    if profile and platform != "youtube":
+        raise HTTPException(404)
     try:
-        return RedirectResponse(accounts.connect_url(platform), 303)
+        return RedirectResponse(accounts.connect_url(platform, profile=bool(profile)), 303)
     except ValueError as e:
         return _back(connect_error=str(e))
 
@@ -2769,6 +3713,10 @@ def public_clip(token: str):
     with ctx.as_user(uid):
         job = jobs.get(job_id) if re.fullmatch(r"[\w\-]{8,60}", job_id) else None
         f = Path(job["dir"]) / "clips" / name if job else None
+        if job and (not f or not f.is_file()):
+            clip = next((c for c in job.get("clips") or [] if c.get("file") == name), None)
+            if clip:
+                f = drive.ensure_local(uid, job_id, clip["id"], name, job["dir"]) or f
     if not f or not f.is_file():
         raise HTTPException(404)
     return FileResponse(f, media_type="video/mp4", headers={"Cache-Control": "private, no-store"})
@@ -2822,6 +3770,39 @@ def storage_put(request: Request, body: dict = Body(...)):
     except ValueError as e:
         raise HTTPException(400, str(e))
     return storage.info(_on_this_computer(request))
+
+
+@app.get("/api/drive")
+def drive_get():
+    """Google Drive storage status for the signed-in user (never a token)."""
+    return drive.public_status()
+
+
+@app.put("/api/drive")
+def drive_put(body: dict = Body(...)):
+    try:
+        return drive.set_settings(patch=body)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/api/drive/sync")
+def drive_sync(body: dict = Body(None)):
+    """Save today's (or the given date's) clips and Excel report to Google Drive now."""
+    _throttle("drivesync:" + ctx.uid(), 10, 60)
+    body = body or {}
+    try:
+        return drive.sync_day(date=body.get("date") or None, force=bool(body.get("force", True)))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(502, "Google Drive could not be reached just now: " + safe.friendly(e, 260))
+
+
+@app.post("/api/drive/disconnect")
+def drive_disconnect():
+    drive.disconnect()
+    return drive.public_status()
 
 
 @app.get("/api/apps")
@@ -2992,6 +3973,12 @@ def main():
     # https served by PeakCut itself (PEAKCUT_SSL_CERT and PEAKCUT_SSL_KEY): Meta only accepts https sign-in return
     # addresses, so a copy without a web server in front needs it to connect Instagram. Servers usually get https
     # from the web server in front instead.
+    try:
+        from . import safety as _safety
+        for _w in _safety.validate_config(check_db=False).get("warnings", []):
+            print("  Config warning: " + _w, flush=True)
+    except Exception:  # noqa: BLE001
+        pass
     tls = {"ssl_certfile": config.SSL_CERT, "ssl_keyfile": config.SSL_KEY} if config.SSL_CERT and config.SSL_KEY else {}
     if config.env("PEAKCUT_AUTO_RELOAD") == "1":
         # restart by itself whenever the server code changes (pages in web/ never need a restart)

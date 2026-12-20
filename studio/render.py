@@ -766,7 +766,7 @@ def render_clip(src: Path, out_dir: Path, name: str, clip: dict, words: list, sr
     info = {"emoji": []}
     show_caps = look["cap"]["show"] and clip.get("captions", True) is not False     # the style, and the captions switch
     ass = build_ass(words if show_caps else [], start, end, clip.get("hook", ""), look["cap"], clip.get("highlight_words", []),
-                    hook_y, cap_y, note=extras.get("note", ""), info=info, show_hook=look["hook"]["show"],
+                    hook_y, cap_y, note=extras.get("note") or extras.get("watermark_text", ""), info=info, show_hook=look["hook"]["show"],
                     hook_look=look["hook"], script=clip.get("script") or "")
     cam_pos = clip.get("cam_pos")
     if layout == "split" and not cam_pos:
@@ -783,6 +783,16 @@ def render_clip(src: Path, out_dir: Path, name: str, clip: dict, words: list, sr
         wm_pos = clip.get("watermark_pos", "br")
         wm_size = int(clip.get("watermark_size", 96))
         meta = {"title": clip.get("title") or "", "description": clip.get("description") or "", "comment": clip.get("description") or ""}
+        trace = extras.get("brand_trace") if isinstance(extras.get("brand_trace"), dict) else None
+        if trace:
+            # keep which brand kit and campaign rule version shaped this file, for anyone reading its metadata
+            meta["comment"] = ((meta["comment"] + "\n") if meta["comment"] else "") + (
+                f"brand_kit={trace.get('id', '')} brand_kit_hash={trace.get('hash', '')} "
+                f"rules_version={trace.get('rules_version', 0)} rules_hash={trace.get('rules_hash', '')}")
+            asset_hashes = extras.get("brand_assets") if isinstance(extras.get("brand_assets"), dict) else {}
+            if asset_hashes:
+                meta["comment"] += " brand_assets=" + ",".join(f"{k}:{str(v)[:12]}" for k, v in sorted(asset_hashes.items()))
+            meta["comment"] = meta["comment"][:2000]
         got = _render_in(work, src, out_dir, name, start, end, layout, fg_h, ass, look, cam, crop, face, info, extras, meta,
                          watermark=bool(clip.get("watermark")), cam_pos=cam_pos or "tr", wm_pos=wm_pos, wm_size=wm_size)
         return dict(got, layout=layout)

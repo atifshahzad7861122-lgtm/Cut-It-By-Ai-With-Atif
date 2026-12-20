@@ -4,7 +4,8 @@ no longer has stops showing as posted. Uploads are not for kids and embeddable."
 import os, sys, tempfile, time
 os.environ["PEAKCUT_DATA"] = tempfile.mkdtemp(prefix="pc-ytl-"); os.environ["DATABASE_URL"] = ""
 sys.path.insert(0, ".")
-from studio import accounts, posting   # noqa: E402
+from studio import accounts, approvals, auth, ctx, db, posting   # noqa: E402
+db.init()
 fails = []
 
 
@@ -12,8 +13,12 @@ def check(n, ok):
     print(("PASS " if ok else "FAIL ") + n); ok or fails.append(n)
 
 
+u, _ = auth._create("ytl@example.com", "YTL", password_hash="x")
+UID = u.id
+
+
 def post(**k):
-    return {"id": "p", "user": "u", "job": "j", "clip": "c", "creator": None, "account": "a", "account_name": "Ch",
+    return {"id": "p", "user": UID, "job": "j", "clip": "c", "creator": None, "account": "a", "account_name": "Ch",
             "platform": "youtube", "status": "scheduled", "due_at": time.time(), "title": "t", "tries": 0, **k}
 
 
@@ -34,6 +39,10 @@ def up(*a, **k):
 
 
 accounts.youtube_upload = up
+# every upload now needs the owner's approval of that clip (Phase 7), so approve it once for these checks
+with ctx.as_user(UID):
+    _asked = approvals.request("j", "c")
+    approvals.decide(_asked["id"], True)
 err["e"] = '{"error": {"code": 403, "errors": [{"reason": "quotaExceeded"}]}}'
 p = post()
 posting._post(p)

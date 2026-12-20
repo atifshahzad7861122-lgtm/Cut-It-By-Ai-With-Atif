@@ -23,6 +23,11 @@ creator's live stream and clip the highlights while the stream is still running 
 - **Live clipping & Multi-Stream Studio.** Watch and record up to 6 live streams concurrently (YouTube, Twitch, Kick) into a rolling buffer. Automatically detects hype moments (Hindi/Hinglish/English gaming calls, chat surges, and loudness jumps), generates viral clips in real time, and auto-posts them directly to YouTube, Instagram, and TikTok with 1-click batch auto-posting.
 - **Workspaces per creator.** Channels, clip settings, posting rules and an activity log for each creator you clip.
 - **Posting.** Connect YouTube, Instagram and TikTok in one click, then queue or auto-post finished clips, with spacing and daily caps (see [DEPLOY.md](DEPLOY.md#connecting-youtube-instagram-and-tiktok) for the one-time setup).
+- **Bounded autonomy (optional).** Owner-configured `dry_run`, `approval_required` or `bounded_auto` runs discover
+  permitted campaigns, check versioned rules/rights, score and clip inside existing gates, store media in Google
+  Drive with checksums, build a daily Excel report and keep versioned learning history. Unknown rules/rights, missing
+  or expired accounts, caps or closed publish mode stop with a plain reason. PeakCut never creates accounts, fakes
+  engagement or bypasses approvals. See [docs/implementation/BOUNDED_AUTONOMY_REPORT.md](docs/implementation/BOUNDED_AUTONOMY_REPORT.md).
 - **No sign-in on your own computer.** It opens straight into the dashboard. On a shared server, switch accounts on (`PEAKCUT_ACCOUNTS=1`) for email or Google sign-in and an admin dashboard.
 - **Your own AI.** Gemini, OpenAI, Grok, Groq, OpenRouter, Claude, a local model through Ollama, or anything that speaks the OpenAI chat format. No key at all also works: clips are then picked by loudness.
 
@@ -289,6 +294,16 @@ queue tests against it, then removes it. It needs no keys and never touches real
 - Only known video sites are fetched, and text from videos is treated as data when it is shown to the AI.
 - Found a problem? Please report it privately through the repository's security advisories instead of opening a
   public issue.
+
+## Operating notes
+
+- Run `python -m studio.server`; settings come from `.env` (example in `.env.example`). Tests: `python tests/run.py`.
+- Bounded autonomy modes and allowlists live in `GET/PUT /api/autonomy/settings`; runs are owner-started in
+  `POST /api/autonomy/runs`. Hermes and agent tokens get read-only autonomy/learning tools only.
+- Keep `PEAKCUT_PUBLISH_MODE=blocked` (fail-closed default) until OAuth, private staging checks and backup/restore
+  are verified. Daily reports are saved under the data folder `users/<id>/reports/` and synced to Google Drive when
+  connected. See `docs/implementation/PRODUCTION_VERIFICATION_CHECKLIST.md` and
+  `docs/implementation/BOUNDED_AUTONOMY_REPORT.md`.
 
 ## Using it responsibly
 

@@ -7,6 +7,7 @@ deletes the folder. Your real data and your running server are never touched. No
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -15,7 +16,19 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-PORT = int(os.environ.get("PEAKCUT_TEST_PORT", "8799"))
+
+
+def _free_port() -> int:
+    """Pick a spare local port so two test runs do not fight over one fixed port."""
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+    finally:
+        s.close()
+
+
+PORT = int(os.environ.get("PEAKCUT_TEST_PORT") or _free_port())
 BASE = f"http://127.0.0.1:{PORT}"
 
 
@@ -24,13 +37,17 @@ def main() -> int:
     env = {**os.environ, "PEAKCUT_DATA": str(data), "PEAKCUT_PORT": str(PORT), "PEAKCUT_PUBLIC_URL": BASE,
            "PEAKCUT_HOST": "127.0.0.1", "PEAKCUT_AUTO_RELOAD": "0", "DATABASE_URL": "",
            "PEAKCUT_ACCOUNTS": "1", "PEAKCUT_FETCH_MODEL": "0", "PEAKCUT_UPDATE_CHECK": "0",                   # these tests are about people signing in; tests/test_local.py covers the default
+           "PEAKCUT_CAMPAIGN_REFRESH": "0",                                                                      # no background campaign fetch while tests run
+           "PEAKCUT_DRIVE_SYNC": "0",                                                                           # no background Google Drive sync while tests run
            # nothing outside this machine is contacted: no AI, no email, no Google sign-in
            "PEAKCUT_SMTP_HOST": "", "PEAKCUT_VERIFY_EMAIL": "1",   # the tests cover the confirm-your-email rule
            "GOOGLE_CLIENT_ID": "", "GOOGLE_CLIENT_SECRET": "", "GOOGLE_CLIENT_FILE": "", "PYTHONUNBUFFERED": "1",
            "PEAKCUT_AI_KEY": "", "PEAKCUT_AI_KEY_FILE": "", "PEAKCUT_AI_MODELS": "",
            # a fixed test-only key, so throwaway data never touches this computer's Windows key store
            "PEAKCUT_TOKEN_KEY": "MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA=",
-           "PEAKCUT_UPLOAD_PART_MB": "5", "PEAKCUT_MAX_UPLOAD_MB": "64"}
+           "PEAKCUT_UPLOAD_PART_MB": "5", "PEAKCUT_MAX_UPLOAD_MB": "64",
+           # real publishing and Drive writes stay fail-closed; only patched test doubles may act
+           "PEAKCUT_PUBLISH_MODE": "blocked", "PEAKCUT_DRY_RUN": "0", "PEAKCUT_TEST_MODE": "1"}
     log = data / "server.log"
     failed = []
     with log.open("w", encoding="utf-8") as out:
@@ -61,6 +78,18 @@ def main() -> int:
                 ("big uploads in pieces", ["tests/test_upload_parts.py", BASE]),
                 ("AI services", ["tests/test_ai.py"]),
                 ("no sign-in, and the AI key from the dashboard", ["tests/test_local.py"]),
+                ("agents: a token, what it may do, and one call per key", ["tests/test_agent_tools.py"]),
+                ("campaigns: where each came from, and what is worth the work", ["tests/test_campaign_intel.py"]),
+                ("source discovery: campaign links, rights guard and duplicates", ["tests/test_source_discovery.py"]),
+                ("Google Drive storage and the daily Excel report", ["tests/test_drive.py"]),
+                ("videos and clips: what each one is, and how sure PeakCut is", ["tests/test_video_intel.py"]),
+                ("production: what will be made, and whether a clip may go out", ["tests/test_production.py"]),
+                ("branding: profiles, text ideas and clip checks", ["tests/test_branding.py"]),
+                ("publishing intelligence, learning, revenue evidence and operations", ["tests/test_phase56.py"]),
+                ("approvals: an agent asks, the owner answers, a changed clip loses it", ["tests/test_approvals.py"]),
+                ("publishing: nothing uploads without approval, and analytics report only facts", ["tests/test_publishing.py"]),
+                ("agent control center: tokens, call log, approvals and analytics in the dashboard", ["tests/test_dashboard.py"]),
+                ("in-app agent loop: stages, checkpoints, policy and self-check", ["tests/test_agentloop.py"]),
                 ("Hindi and Urdu captions in Roman letters", ["tests/test_roman.py"]),
                 ("turning captions off and back on", ["tests/test_captions.py"]),
                 ("connecting YouTube, Instagram and TikTok", ["tests/test_connect.py"]),
@@ -98,6 +127,12 @@ def main() -> int:
                 ("live now: find a streamer, clip 24/7", ["tests/test_discover.py"]),
                 ("clip anyway when nothing was found", ["tests/test_clip_anyway.py"]),
                 ("yt-dlp errors in plain words", ["tests/test_friendly_errors.py"]),
+                ("JavaScript runtime for YouTube downloads: Node/Bun when present, safe fallback",
+                 ["tests/test_media_runtimes.py"]),
+                ("campaign brand kits: rules, provenance, approval, manual steps and clipper settings",
+                 ["tests/test_brand_kits.py"]),
+                ("owner-approved YouTube profile updates: official fields, scope, per-field approval and failures",
+                 ["tests/test_profile_updates.py"]),
                 ("live clips keep their footage while waiting", ["tests/test_live_buffer.py"]),
                 ("the recorder service runs ffmpeg apart from the app", ["tests/test_recorder.py"]),
                 ("a live recording carries on through an app restart", ["tests/test_recorder_restart.py"]),
@@ -111,6 +146,7 @@ def main() -> int:
                 ("the speech machine starts fresh when its memory fills", ["tests/test_asr_worker.py"]),
                 ("the AI hears each decided clip (Gemini only); chat speed on Kick too", ["tests/test_listen.py"]),
                 ("live recording gets past the opening ad, and says when it is stuck", ["tests/test_live_recovery.py"]),
+                ("test isolation: live database read before hard stop, dynamic ports and temp cleanup", ["tests/test_test_isolation.py"]),
                 ("updating from an older PeakCut: everything is still there", ["tests/test_upgrade.py"]),
                 ("the app icon and the updated message", ["tests/test_app_icon.py"]),
                 ("no working AI key, no clipping", ["tests/test_need_key.py"]),
@@ -123,6 +159,12 @@ def main() -> int:
                 ("tokens and app secrets encrypted at rest", ["tests/test_token_crypto.py"]),
                 ("SQLite foreign keys, and no SQLite pragma on PostgreSQL", ["tests/test_sqlite_fk.py"]),
                 ("the shared disk budget and upload reservations", ["tests/test_storage_budget.py"]),
+                ("safety guards, dry-run, structured errors/events, migrations, provenance and idempotency",
+                 ["tests/test_phase1.py"]),
+                ("production hardening: campaign rules, publish gate, security, recovery, backup/restore, report safety",
+                 ["tests/test_production_hardening.py"]),
+                ("bounded autonomy: discovery, rules, scoring, publish gate, Drive media, Excel report and learning",
+                 ["tests/test_autonomy.py"]),
                 ("Pacific time on Windows, daylight saving included", ["tests/test_tz_windows.py"]),
                 ("post queue: change schedule and keep the right order", ["tests/test_post_schedule.py"]),
                 ("multi-stream studio watching and clipping", ["tests/test_multistream.py"]),

@@ -7,11 +7,11 @@
 <link rel="icon" type="image/svg+xml" href="/brand/favicon.svg">
 <link rel="apple-touch-icon" href="/brand/cut-it-icon-192.png">
 <link rel="manifest" href="/manifest.json">
-<meta name="theme-color" content="#1E140E">
+<meta name="theme-color" content="#050d0b">
 <link rel="stylesheet" href="/brand/brand.css">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Inter:wght@300&family=Archivo+Black&family=Anton&family=Poppins:wght@800&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Inter:wght@300&family=Archivo+Black&family=Anton&family=Poppins:wght@800&family=Hanken+Grotesk:wght@300;400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
 <style>
 :root{
   --brand:#FF8B33;--brand-press:#F27A1F;--brand-ink:#2A1A12;--brand-soft:#FFF2E8;--brand-line:#FFD9BC;--brand-deep:#A9480A;
@@ -676,6 +676,27 @@ a.lnk{color:var(--brand-ink);text-decoration:none;font-weight:600}
 .log div{display:flex;gap:14px;padding:11px 0;font-size:13px}
 .log div+div{border-top:1px solid var(--line)}
 .log time{color:var(--faint);white-space:nowrap;flex:none;width:118px}
+
+/* ---------- agent control center */
+.ag-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:16px}
+.ag-head select{width:auto;min-width:140px}
+.ag-head .card-head{margin:0}
+.ag-item{border:1px solid var(--line);border-radius:var(--r);padding:14px 16px;margin-bottom:10px;display:flex;flex-direction:column;gap:8px}
+.ag-item:last-child{margin-bottom:0}
+.ag-top{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.ag-top b{font-size:14px;color:var(--brand-ink)}
+.ag-meta{font-size:12px;color:var(--faint);overflow-wrap:anywhere}
+.ag-what{background:var(--muted);border-radius:var(--r-sm);padding:10px 12px;font-size:13px;display:grid;gap:4px;overflow-wrap:anywhere}
+.ag-what span{color:var(--dim)}
+.ag-warn{display:flex;gap:8px;align-items:center;font-size:13px;color:var(--brand-deep)}
+.ag-warn svg{width:16px;height:16px}
+.ag-acts{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.ag-acts input{flex:1;min-width:160px;height:36px}
+.ag-token{background:var(--brand-soft);border:1px solid var(--brand-line);border-radius:var(--r);padding:14px 16px;margin-bottom:16px;display:grid;gap:8px}
+.ag-token code{font-size:13px;overflow-wrap:anywhere;background:#fff;border:1px solid var(--line);border-radius:var(--r-sm);padding:9px 11px;display:block}
+.ag-form{display:grid;gap:14px;max-width:600px}
+.ag-scroll{max-height:380px;overflow:auto}
+@media (max-width:760px){.tiles{grid-template-columns:repeat(2,minmax(0,1fr))}}
 
 /* ---------- plans */
 .plans{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
@@ -2415,9 +2436,613 @@ html[data-theme="dark"] .utabs .tabbtn.on{background:var(--brand);color:#2A1A12}
 html[data-theme="dark"] .set-link.on{background:var(--brand-soft);color:var(--brand-deep)}
 html[data-theme="dark"] .vb{background:var(--muted);border-color:var(--brand-line);color:var(--text)}
 html[data-theme="dark"] .ce2-box{background:#0E0A08}
+
+/* ============================================================ Studio look and motion (from askstudio.ai)
+   Ink frame with a drifting blue-sky and orange-dune glow, frosted glass panels, cards and dialogs,
+   pearl and glass pill buttons with a sheen, a beam around tiles, glowing chips and live dots,
+   Hanken Grotesk with IBM Plex Mono tags, reveal, count-up and sliding tab motion.
+   Dark is the full glass Studio look; light is the Studio paper look. */
+@property --st-angle{syntax:"<angle>";initial-value:0deg;inherits:false}
+:root{
+  --st-ink:#090c11;--st-ink-2:#10151c;--st-sand:#f5f3ee;
+  --st-rim:inset 1px 1px 1px -1px rgba(255,255,255,.55),inset -1px -1px 1px -1px rgba(255,255,255,.42);
+  --st-rim-soft:inset 1px 1px 1px -1px rgba(255,255,255,.42),inset -1px -1px 1px -1px rgba(255,255,255,.3);
+  --st-rim-strong:inset 1px 1px 1px -1px rgba(255,255,255,.6),inset -1px -1px 1px -1px rgba(255,255,255,.5);
+  --st-rim-on:inset 1px 1px 1px -1px rgba(255,255,255,.9),inset -1px -1px 1px -1px rgba(255,255,255,.7),inset 2px 2px 5px -2px rgba(196,214,238,.62),inset -2px -2px 5px -2px rgba(242,226,220,.62);
+  --sans:"Hanken Grotesk","Helvetica Neue",Helvetica,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+  --mono:"IBM Plex Mono",ui-monospace,"SF Mono",Menlo,monospace;
+  --ease:cubic-bezier(.2,.8,.2,1);--ease-io:cubic-bezier(.65,0,.35,1);
+  --bg:#f2f0eb;--muted:#e9e6df;--line:rgba(21,23,27,.09);--line-2:rgba(21,23,27,.16);
+  --text:#15171b;--dim:rgba(21,23,27,.64);--faint:rgba(21,23,27,.44);--brand-ink:#15171b;
+  --frame:#090c11;--frame-2:#171d26;--frame-line:rgba(245,243,238,.12);--frame-text:#f5f3ee;--frame-dim:rgba(245,243,238,.56);
+  --r-lg:28px;--r:24px;
+  --st-card:#ffffff;--st-card-line:rgba(21,23,27,.07);
+  --st-primary-bg:#14171c;--st-primary-fg:#fffbf4;--st-primary-hover:#1d2128;
+  --st-top:rgba(242,240,235,.86);
+  --st-tray:rgba(21,23,27,.055);--st-hover:rgba(21,23,27,.045);--st-row:rgba(21,23,27,.028);--st-chip:#ffffff;
+}
+html[data-theme="dark"]{
+  --bg:#0c1016;--muted:rgba(255,255,255,.06);--line:rgba(245,243,238,.1);--line-2:rgba(245,243,238,.18);
+  --text:#f5f3ee;--dim:rgba(245,243,238,.64);--faint:rgba(245,243,238,.44);--brand-ink:#f5f3ee;
+  --frame:#090c11;--frame-2:#171d26;--frame-line:rgba(245,243,238,.12);--frame-text:#f5f3ee;--frame-dim:rgba(245,243,238,.56);
+  --brand-press:#FFA057;--brand-soft:rgba(255,139,51,.16);--brand-line:rgba(255,139,51,.36);--brand-deep:#FFB27A;
+  --st-card:rgba(255,255,255,.05);--st-card-line:rgba(245,243,238,.1);
+  --st-primary-bg:#ece9e2;--st-primary-fg:#10151c;--st-primary-hover:#ffffff;
+  --st-top:rgba(12,16,22,.82);
+  --st-tray:rgba(255,255,255,.06);--st-hover:rgba(255,255,255,.06);--st-row:rgba(255,255,255,.03);--st-chip:rgba(255,255,255,.12);
+}
+body{font-family:var(--sans);font-size:14px;background:var(--st-ink);-webkit-font-smoothing:antialiased}
+h1,h2,h3,h4{font-family:var(--sans);letter-spacing:-.02em}
+
+/* ink frame, floating panels and the drifting glow behind the glass */
+.app{overflow:hidden;grid-template-columns:248px minmax(0,1fr);padding:8px;background:var(--st-ink)}
+.app::before{content:"";position:absolute;inset:-25%;z-index:-1;pointer-events:none;opacity:0;display:none}
+html[data-theme="dark"] body{background:#070a0f}
+html[data-theme="dark"] .app{position:relative;isolation:isolate;overflow:hidden;grid-template-columns:252px minmax(0,1fr);gap:10px;padding:10px;background:#070a0f}
+html[data-theme="dark"] .app::before{
+  display:block;opacity:1;
+  background:
+    radial-gradient(46% 42% at 18% 22%, rgba(0,132,255,.55), transparent 62%),
+    radial-gradient(34% 34% at 78% 14%, rgba(191,227,255,.42), transparent 64%),
+    radial-gradient(52% 46% at 76% 86%, rgba(255,122,26,.46), transparent 66%),
+    radial-gradient(38% 38% at 22% 88%, rgba(255,139,51,.28), transparent 62%),
+    radial-gradient(60% 60% at 50% 50%, rgba(12,22,36,.9), transparent 100%);
+  filter:blur(46px) saturate(130%);
+  animation:st-drift 24s ease-in-out infinite alternate;
+}
+@keyframes st-drift{
+  0%{transform:translate3d(-2.5%,-1.5%,0) scale(1.02) rotate(0deg)}
+  50%{transform:translate3d(1.5%,1%,0) scale(1.08) rotate(2deg)}
+  100%{transform:translate3d(3%,2.5%,0) scale(1.04) rotate(-1.5deg)}
+}
+
+/* sidebar */
+.side{height:calc(100vh - 16px);border-radius:28px;padding:16px 12px 12px;position:relative;background:radial-gradient(ellipse 260px 160px at 18% 0%,rgba(191,227,255,.07),transparent 70%),linear-gradient(180deg,var(--st-ink-2) 0%,var(--st-ink) 100%);box-shadow:var(--st-rim)}
+html[data-theme="dark"] .side{height:calc(100vh - 20px);border-radius:28px;background:linear-gradient(180deg,rgba(255,255,255,.08),rgba(255,255,255,.025) 40%,rgba(255,255,255,.05)),rgba(10,16,26,.5);-webkit-backdrop-filter:blur(30px) saturate(145%) contrast(1.06);backdrop-filter:blur(30px) saturate(145%) contrast(1.06);box-shadow:var(--st-rim-strong)}
+.side-head{padding:4px 6px 18px 8px}
+.side-head .logo{height:32px}
+.side-head .mark{width:30px;height:30px}
+.nav{gap:2px}
+.nav h4{padding:16px 14px 6px;font:500 10px/1 var(--mono);letter-spacing:.16em;text-transform:uppercase;color:rgba(245,243,238,.46)}
+.nav h4::before{content:"[";opacity:.55;margin-right:.55em}
+.nav h4::after{content:"]";opacity:.55;margin-left:.55em}
+.nav-item{min-height:40px;padding:0 14px;gap:10px;border-radius:999px;font-size:14px;font-weight:500;color:var(--frame-dim);transition:background-color .35s var(--ease),color .35s var(--ease)}
+.nav-item svg{width:18px;height:18px;color:var(--frame-dim);transition:color .35s var(--ease)}
+.nav-item:hover{background:rgba(255,255,255,.06);color:#fff}
+.nav-item:hover svg{color:#fff}
+.nav-item.on{background:rgba(255,255,255,.1);color:#fff;box-shadow:var(--st-rim);font-weight:500}
+html[data-theme="dark"] .nav-item.on{background:rgba(255,255,255,.12);color:#fff;box-shadow:var(--st-rim-on),0 0 26px -8px rgba(191,227,255,.55);font-weight:500}
+.nav-item.on svg,html[data-theme="dark"] .nav-item.on svg{color:#fff}
+.nav-item.on:hover{background:rgba(255,255,255,.14)}
+html[data-theme="dark"] .nav-item.on:hover{background:rgba(255,255,255,.16)}
+.nav-item.on .count{background:rgba(255,255,255,.14);color:#fff}
+.nav-item.on .sb-soft{background:rgba(255,255,255,.14);color:#fff}
+.nav-item.on .working{background:transparent;color:#fff}
+.count{font:500 10.5px/1 var(--mono);letter-spacing:.02em;padding:4px 7px;border-radius:999px;background:rgba(255,255,255,.08);color:var(--frame-dim)}
+.side-foot{padding-top:10px}
+.side-card,.ai-card{background:rgba(255,255,255,.05);border-radius:18px;box-shadow:var(--st-rim-soft)}
+html[data-theme="dark"] .side-card,html[data-theme="dark"] .ai-card{box-shadow:var(--st-rim)}
+.side-card{padding:14px}
+.ai-card{margin-top:8px;padding:10px;border-radius:16px;transition:background-color .35s var(--ease)}
+.ai-card:hover,.app.mini .ai-card:hover{background:rgba(255,255,255,.09)}
+.ai-card .ai-ic{border-radius:10px;background:rgba(255,255,255,.07);color:var(--st-sand)}
+.ai-card b{font-weight:500}
+.ai-card small{font:500 9.5px/1 var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--faint)}
+.me-btn{border-radius:999px;transition:background-color .35s var(--ease)}
+.me-btn:hover,.me-btn[aria-expanded="true"]{background:rgba(255,255,255,.07)}
+.me .who b{font-weight:500}
+
+/* main page and topbar */
+main{margin:0;border-radius:28px;height:calc(100vh - 16px);background:var(--bg)}
+html[data-theme="dark"] main{margin:0;height:calc(100vh - 20px);border-radius:28px;background:rgba(10,16,26,.42);-webkit-backdrop-filter:blur(30px) saturate(145%) contrast(1.06);backdrop-filter:blur(30px) saturate(145%) contrast(1.06);box-shadow:var(--st-rim-strong)}
+.topbar{padding:18px 32px 12px;min-height:66px;gap:12px;background:transparent;border-bottom:1px solid transparent;transition:background-color .4s var(--ease),border-color .4s var(--ease)}
+.topbar.stuck,html[data-theme="dark"] .topbar.stuck{background:var(--st-top);-webkit-backdrop-filter:blur(20px) saturate(145%);backdrop-filter:blur(20px) saturate(145%);border-bottom-color:var(--line)}
+.topbar.tabbed{border-color:var(--line)}
+html[data-theme="dark"] .topbar{position:sticky;top:10px;margin:10px 16px 0;padding:0 16px;min-height:58px;border:0;border-radius:20px;background:rgba(12,18,26,.34);-webkit-backdrop-filter:blur(28px) saturate(150%) contrast(1.05);backdrop-filter:blur(28px) saturate(150%) contrast(1.05);box-shadow:var(--st-rim-strong);transition:background-color .4s var(--ease),transform .55s cubic-bezier(.22,1,.36,1),opacity .4s}
+html[data-theme="dark"] .topbar.stuck{background:rgba(12,18,26,.62)}
+html[data-theme="dark"] .topbar.tabbed{border:0}
+.topbar h1{font-size:20px;font-weight:500;letter-spacing:-.025em;color:var(--text)}
+html[data-theme="dark"] .topbar h1{color:#fffbf4}
+.topbar p{font-size:12.5px;color:var(--dim);margin-top:2px}
+.content{padding:26px 32px 72px;max-width:1320px}
+html[data-theme="dark"] .content{padding:22px 24px 72px}
+
+/* segmented controls: a quiet tray with one sliding chip */
+.utabs,.tabs,.ttabs,.segs,.seg,.composer.compact .seg{background:var(--st-tray);border-radius:14px;padding:3px;gap:2px}
+.utabs .tabbtn,.tabs .tabbtn,.ttabs .tabbtn{border-radius:11px;height:36px;font-weight:500;font-size:13.5px;color:var(--dim);transition:color .25s var(--ease),background-color .25s var(--ease)}
+.utabs .tabbtn:hover,.tabs .tabbtn:hover,.ttabs .tabbtn:hover{background:transparent;color:var(--text)}
+.utabs .tabbtn.on,.tabs .tabbtn.on,.ttabs .tabbtn.on,html[data-theme="dark"] .utabs .tabbtn.on,html[data-theme="dark"] .tabs .tabbtn.on,html[data-theme="dark"] .ttabs .tabbtn.on{background:transparent;color:var(--text)}
+.utabs .tabbtn.on svg,.tabs .tabbtn.on svg,.ttabs .tabbtn.on svg{color:var(--text)}
+.utabs .ind,.tabs .ind{background:var(--st-chip);border:1px solid var(--line);border-radius:11px;box-shadow:inset 1px 1px 1px -1px rgba(255,255,255,.9),inset -1px -1px 1px -1px rgba(255,255,255,.7),0 0 20px -6px rgba(191,227,255,.55)}
+html:not([data-theme="dark"]) .utabs .ind,html:not([data-theme="dark"]) .tabs .ind{box-shadow:inset 1px 1px 1px -1px rgba(255,255,255,.9),inset -1px -1px 1px -1px rgba(255,255,255,.7),0 4px 14px -8px rgba(21,23,27,.45)}
+html[data-theme="dark"] .utabs .ind,html[data-theme="dark"] .tabs .ind{border-color:rgba(245,243,238,.16)}
+.utabs .tabbtn .n,.ttabs .tabbtn .n{background:var(--st-tray);color:var(--dim)}
+.utabs .tabbtn.on .n,.ttabs .tabbtn.on .n{background:transparent;color:var(--text)}
+.tabs{position:relative;display:inline-flex;align-items:center;border:0;margin-bottom:22px;max-width:100%;overflow-x:auto;scrollbar-width:none}
+.tabs::-webkit-scrollbar{display:none}
+.tabs .tabbtn{position:relative;z-index:1;padding:0 15px}
+.tabs .tabbtn::after{display:none}
+.tabs .tabbtn .n{background:var(--st-tray);color:var(--dim);transition:background-color .25s var(--ease),color .25s var(--ease)}
+.tabs .tabbtn.on .n{background:transparent;color:var(--text)}
+.tabs .ind{position:absolute;top:3px;bottom:3px;left:0;z-index:0;transition:transform .32s cubic-bezier(.3,.7,.2,1),width .32s cubic-bezier(.3,.7,.2,1)}
+.segs{border-radius:12px}
+.segs button{border-radius:9px;font-weight:500;transition:background-color .25s var(--ease),color .25s var(--ease)}
+.segs button.on{background:var(--st-chip);color:var(--text);outline:1px solid var(--line)}
+.seg button{border-radius:10px;font-weight:500}
+.seg button:hover,.seg button:focus-visible{background:var(--st-hover);color:var(--text)}
+.seg button[aria-pressed="true"],html[data-theme="dark"] .seg button[aria-pressed="true"]{background:var(--st-chip);color:var(--text)}
+.seg button[aria-pressed="true"] small{color:var(--dim)}
+
+/* cards, tiles, tables */
+.card,.composer,.job,.clip,.kpi,.livecard,.meter,.appcard,.campcard,.cp,.dz-card,.tp-card,.sch-card,.cb-panel .ob,.lang-sel,.tile,.ag-item,.theme-card,.plan{background:var(--st-card);border-color:var(--st-card-line)}
+html[data-theme="dark"] .card,
+html[data-theme="dark"] .composer,
+html[data-theme="dark"] .tile,
+html[data-theme="dark"] .job,
+html[data-theme="dark"] .clip,
+html[data-theme="dark"] .kpi,
+html[data-theme="dark"] .livecard,
+html[data-theme="dark"] .meter,
+html[data-theme="dark"] .appcard,
+html[data-theme="dark"] .campcard,
+html[data-theme="dark"] .cp,
+html[data-theme="dark"] .dz-card,
+html[data-theme="dark"] .tp-card,
+html[data-theme="dark"] .sch-card,
+html[data-theme="dark"] .cb-panel .ob,
+html[data-theme="dark"] .lang-sel,
+html[data-theme="dark"] .ag-item,
+html[data-theme="dark"] .theme-card,
+html[data-theme="dark"] .plan{
+  background:linear-gradient(180deg,rgba(255,255,255,.10),rgba(255,255,255,.035) 46%,rgba(255,255,255,.06)),rgba(12,19,28,.42);
+  -webkit-backdrop-filter:blur(24px) saturate(160%);
+  backdrop-filter:blur(24px) saturate(160%);
+  box-shadow:var(--st-rim);
+  border-color:rgba(255,255,255,.08);
+}
+.card{border-radius:24px;padding:24px;margin-bottom:16px}
+.card>h2,.card-head h2{font-size:17px;font-weight:500;letter-spacing:-.02em;color:var(--text)}
+.card>h2{margin-bottom:6px}
+.help,.sub{color:var(--dim);font-size:13px}
+.hero{padding:36px 24px 40px}
+.hero h2{font-weight:300;font-size:clamp(30px,4.4vw,46px);letter-spacing:-.04em;line-height:1.02;color:var(--text)}
+html[data-theme="dark"] .hero h2{color:#fffbf4;text-shadow:0 2px 34px rgba(5,9,10,.35)}
+html[data-theme="dark"] .hero .ga-bg{opacity:.55}
+.hero>p{font-size:15px;line-height:1.45;color:var(--dim);margin:14px auto 28px;max-width:34em}
+.composer{border-radius:24px;border-color:var(--line-2)}
+.composer.over{background:var(--brand-soft);border-color:var(--brand)}
+.tiles{gap:14px}
+.tile{position:relative;border-radius:20px;padding:18px 20px}
+.tile i{width:34px;height:34px;border-radius:12px;background:var(--st-tray);color:var(--text);margin-bottom:16px}
+.tile b{font-size:30px;font-weight:400;letter-spacing:-.035em;color:var(--text)}
+.tile b[data-count]{font-variant-numeric:tabular-nums}
+.tile span{font-size:12.5px;color:var(--dim);margin-top:4px}
+.kpi b{font-weight:400;font-size:24px}
+.steps .step,.step{border-radius:16px;background:var(--st-tray)}
+.step:hover{background:var(--st-hover)}
+th{font:500 10px/1.2 var(--mono);letter-spacing:.15em;text-transform:uppercase;color:var(--faint);padding:0 10px 12px}
+td{padding:13px 10px;border-top:1px solid var(--line);font-size:13.5px;transition:background-color .2s var(--ease)}
+tr:hover>td{background:var(--st-row)}
+a.lnk{font-weight:500;color:var(--text);text-decoration:underline;text-decoration-color:var(--line-2);text-underline-offset:3px}
+a.lnk:hover{color:var(--brand-deep)}
+.pill{font-size:11.5px;font-weight:500;padding:3px 10px}
+.empty{border-radius:24px}
+.empty b{font-weight:500;font-size:16px;color:var(--text)}
+
+/* buttons: pill, ink on paper, pearl or glass on ink, with a sheen that sweeps across on hover */
+.btn{position:relative;overflow:hidden;height:40px;padding:0 16px;border-radius:999px;background:var(--st-card);border:1px solid var(--line-2);color:var(--text);font-family:var(--sans);font-weight:500;letter-spacing:-.005em;transition:background-color .25s var(--ease),border-color .25s var(--ease),color .25s var(--ease),transform .25s var(--ease)}
+.btn:hover{background:var(--st-hover);border-color:var(--line-2);transform:translateY(-1px)}
+.btn:active{transform:scale(.97);background:var(--muted)}
+.btn.sm{height:32px;padding:0 13px;font-size:12.5px;gap:6px}
+.btn.lg{height:46px;padding:0 22px;font-size:15px}
+.btn.primary,.btn.dark,.btn.save{background:var(--st-primary-bg);border-color:var(--st-primary-bg);color:var(--st-primary-fg)}
+.btn.primary svg,.btn.dark svg,.btn.save svg{color:var(--st-primary-fg)}
+.btn.primary:hover,.btn.dark:hover,.btn.save:hover{background:var(--st-primary-hover);border-color:var(--st-primary-hover);color:var(--st-primary-fg)}
+.btn.primary:active,.btn.dark:active,.btn.save:active{background:var(--st-primary-hover);border-color:var(--st-primary-hover)}
+.btn.danger{background:transparent;border-color:rgba(211,52,63,.3);color:var(--bad)}
+.btn.danger:hover{background:var(--bad-soft);border-color:rgba(211,52,63,.3)}
+.btn.ghost{background:transparent;border-color:transparent;color:var(--dim)}
+.btn.ghost:hover{background:var(--st-hover);border-color:transparent;color:var(--text)}
+.btn.icon{width:34px;padding:0}
+html[data-theme="dark"] .btn{background:rgba(255,255,255,.07);color:#fffbf4;border-color:transparent;-webkit-backdrop-filter:blur(18px) saturate(160%);backdrop-filter:blur(18px) saturate(160%);box-shadow:var(--st-rim)}
+html[data-theme="dark"] .btn:hover{background:rgba(255,255,255,.14);border-color:transparent;color:#fff}
+html[data-theme="dark"] .btn.primary,html[data-theme="dark"] .btn.dark,html[data-theme="dark"] .btn.save{background:linear-gradient(180deg,#ffffff 0%,#ece9e2 100%);border-color:transparent;color:#10151c;box-shadow:inset 1px 1px 1px -1px rgba(255,255,255,.95),inset -1px -1px 1px -1px rgba(255,255,255,.8),0 10px 30px -14px rgba(191,227,255,.55)}
+html[data-theme="dark"] .btn.primary:hover,html[data-theme="dark"] .btn.dark:hover,html[data-theme="dark"] .btn.save:hover{background:#ffffff;border-color:transparent;color:#10151c;box-shadow:inset 1px 1px 1px -1px rgba(255,255,255,1),inset -1px -1px 1px -1px rgba(255,255,255,.9),0 14px 40px -14px rgba(191,227,255,.85)}
+html[data-theme="dark"] .btn.danger{background:rgba(255,90,100,.12);color:#ff9a9f;box-shadow:var(--st-rim)}
+html[data-theme="dark"] .btn.danger:hover{background:rgba(255,90,100,.2);color:#ffb3b7}
+html[data-theme="dark"] .btn.ghost{background:transparent;border-color:transparent;color:var(--dim);box-shadow:none;-webkit-backdrop-filter:none;backdrop-filter:none}
+html[data-theme="dark"] .btn.ghost:hover{background:rgba(255,255,255,.08);color:#fff}
+.btn::after{content:"";position:absolute;top:-20%;bottom:-20%;left:-70%;width:45%;background:linear-gradient(100deg,transparent,rgba(255,255,255,.5),transparent);transform:skewX(-18deg);opacity:0;pointer-events:none}
+.btn:hover::after{opacity:.7;animation:st-sheen .85s var(--ease-io)}
+@keyframes st-sheen{from{left:-70%}to{left:130%}}
+.icon-btn{border-radius:999px;transition:background-color .25s var(--ease),color .25s var(--ease)}
+.chip{font-weight:500;transition:background-color .25s var(--ease),color .25s var(--ease)}
+.chip:hover,.chip:focus-visible{background:var(--st-hover);color:var(--text)}
+.chip.on,.pick.open .chip{background:var(--st-tray);color:var(--text)}
+
+/* fields */
+:where(input:not([type=checkbox],[type=radio],[type=file],[type=range]),select,textarea){border-radius:12px;background:var(--st-card);border-color:var(--line-2);color:var(--text)}
+:where(input:not([type=checkbox],[type=radio],[type=file],[type=range]),select,textarea):hover{border-color:var(--faint)}
+:where(input:not([type=checkbox],[type=radio],[type=file],[type=range]),select,textarea):focus{background:var(--st-card);border-color:var(--brand)}
+html[data-theme="dark"] :where(input:not([type=checkbox],[type=radio],[type=file],[type=range]),select,textarea){background:rgba(14,20,28,.34);border-color:rgba(255,255,255,.14);-webkit-backdrop-filter:blur(30px) saturate(160%);backdrop-filter:blur(30px) saturate(160%);box-shadow:inset 1px 1px 1px -1px rgba(255,255,255,.5),inset -1px -1px 1px -1px rgba(255,255,255,.5);transition:background-color .24s var(--ease-io),border-color .24s var(--ease-io),box-shadow .24s var(--ease-io)}
+html[data-theme="dark"] :where(input:not([type=checkbox],[type=radio],[type=file],[type=range]),select,textarea):focus{background:rgba(10,16,24,.5);border-color:rgba(191,227,255,.6);box-shadow:inset 1px 1px 1px -1px rgba(255,255,255,.6),inset -1px -1px 1px -1px rgba(255,255,255,.6),0 0 0 3px rgba(191,227,255,.16)}
+label.ck{border-radius:999px;font-weight:500}
+label.ck:has(input:checked){background:var(--st-tray);border-color:var(--line-2);color:var(--text)}
+html[data-theme="dark"] label.ck{background:rgba(255,255,255,.06);border-color:rgba(255,255,255,.12);color:var(--text)}
+html[data-theme="dark"] label.ck:hover{border-color:rgba(255,255,255,.24)}
+html[data-theme="dark"] label.ck:has(input:checked){background:var(--st-tray);border-color:var(--line-2);color:var(--text)}
+label.sw input{background:var(--line-2)}
+
+/* agent control center */
+.ag-item{border-radius:18px;padding:16px 18px;margin-bottom:10px}
+.ag-top b{font-size:15px;font-weight:500;color:var(--text)}
+.ag-meta{font-size:12px;color:var(--faint)}
+.ag-what{background:var(--st-tray);border-radius:14px;padding:12px 14px;font-size:13px}
+html[data-theme="dark"] .ag-what{background:rgba(255,255,255,.05);box-shadow:var(--st-rim-soft)}
+.ag-warn{color:var(--brand-deep)}
+.ag-token{position:relative;border-radius:20px;background:var(--st-tray);border-color:var(--line-2)}
+html[data-theme="dark"] .ag-token{background:linear-gradient(180deg,rgba(255,255,255,.12),rgba(255,255,255,.05)),rgba(12,19,28,.5);box-shadow:var(--st-rim)}
+.ag-token code{background:var(--st-chip);border-color:var(--line);border-radius:12px;color:var(--text);font-family:var(--mono);font-size:12.5px}
+html[data-theme="dark"] .ag-token code{background:rgba(5,8,12,.5);border-color:rgba(255,255,255,.12)}
+.ag-form{max-width:620px;gap:16px}
+
+/* popups, dialogs, toasts and the guided tour */
+.pop,html[data-theme="dark"] .pop{border-radius:20px;background:var(--st-card);border-color:var(--line)}
+.pop-head h3{font-weight:500;color:var(--text)}
+dialog,html[data-theme="dark"] dialog{border-radius:24px;background:var(--st-card);border-color:var(--line)}
+.dlg h2{font-weight:500;letter-spacing:-.02em;color:var(--text)}
+.updbox{border-radius:24px;background:var(--st-card)}
+.pick-menu{background:var(--st-ink-2);border-radius:18px}
+html[data-theme="dark"] .pop,html[data-theme="dark"] dialog,html[data-theme="dark"] .pick-menu{background:linear-gradient(180deg,rgba(255,255,255,.10),rgba(255,255,255,.04)),rgba(12,19,28,.72);-webkit-backdrop-filter:blur(28px) saturate(150%);backdrop-filter:blur(28px) saturate(150%);box-shadow:var(--st-rim-strong);border-color:rgba(255,255,255,.08)}
+dialog::backdrop{background:rgba(4,6,9,.62);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);animation:fadein .2s var(--ease)}
+dialog[open]{animation:st-pop .42s cubic-bezier(.16,.84,.3,1) both}
+.toast{background:rgba(12,19,28,.86);-webkit-backdrop-filter:blur(22px) saturate(150%);backdrop-filter:blur(22px) saturate(150%);color:var(--st-sand);border:0;border-radius:16px;box-shadow:var(--st-rim)}
+.ntoast{border-radius:18px}
+.vb{border-radius:18px}
+.sch-card.sch-card{border-radius:12px}
+.theme-card{border-radius:20px}
+html[data-theme="dark"] .tr-card{background:linear-gradient(180deg,rgba(255,255,255,.10),rgba(255,255,255,.04)),rgba(12,19,28,.72);-webkit-backdrop-filter:blur(28px) saturate(150%);backdrop-filter:blur(28px) saturate(150%);box-shadow:var(--st-rim-strong);border:1px solid rgba(255,255,255,.08)}
+html[data-theme="dark"] .tr-art{background:rgba(255,255,255,.06);box-shadow:var(--st-rim)}
+html[data-theme="dark"] .tr-chip{background:rgba(255,255,255,.08);color:#fff;box-shadow:var(--st-rim)}
+html[data-theme="dark"] .tr-chip svg{color:inherit}
+html[data-theme="dark"] .tr-chip.on{background:linear-gradient(180deg,#fff,#ece9e2);color:#10151c}
+html[data-theme="dark"] .tr-chip.on svg{color:#10151c}
+html[data-theme="dark"] .tr-x,html[data-theme="dark"] .tr-back{background:rgba(255,255,255,.1);color:#fff;box-shadow:var(--st-rim)}
+html[data-theme="dark"] .tr-x:hover,html[data-theme="dark"] .tr-back:hover{background:rgba(255,255,255,.16)}
+html[data-theme="dark"] .tr-bar{background:rgba(255,255,255,.16)}
+html[data-theme="dark"] .tr-bar i{background:#fff}
+html[data-theme="dark"] .tr-dim{background:rgba(4,6,9,.62);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px)}
+.tr-ring{border-color:rgba(191,227,255,.85);box-shadow:0 0 0 4px rgba(191,227,255,.14),0 0 28px rgba(191,227,255,.35)}
+.tr-body h2{font-weight:500}
+
+/* hover glow and lift (both themes; dark glows warmer and brighter) */
+.card,.tile,.dz-card,.plan,.clip,.ag-item,.theme-card{transition:border-color .35s var(--ease),background-color .35s var(--ease),box-shadow .35s var(--ease),transform .35s var(--ease)}
+html:not([data-theme="dark"]) .card:hover,html:not([data-theme="dark"]) .tile:hover,html:not([data-theme="dark"]) .plan:hover,html:not([data-theme="dark"]) .dz-card:hover,html:not([data-theme="dark"]) .theme-card:hover{box-shadow:0 18px 44px -30px rgba(21,23,27,.38)}
+.tile:hover,.plan:hover,.dz-card:hover,.theme-card:hover{transform:translateY(-3px)}
+html[data-theme="dark"] .card:hover,
+html[data-theme="dark"] .tile:hover,
+html[data-theme="dark"] .dz-card:hover,
+html[data-theme="dark"] .plan:hover,
+html[data-theme="dark"] .theme-card:hover,
+html[data-theme="dark"] .clip:hover,
+html[data-theme="dark"] .ag-item:hover{
+  border-color:rgba(191,227,255,.24);
+  box-shadow:var(--st-rim),0 0 0 1px rgba(191,227,255,.1),0 20px 60px -26px rgba(0,168,255,.6),0 12px 40px -26px rgba(255,122,26,.35);
+}
+
+/* a beam of light circles the edge of tiles and the new-token card (dark) */
+.tile::before,.ag-token::before{
+  content:"";position:absolute;inset:0;border-radius:inherit;padding:1.5px;
+  background:conic-gradient(from var(--st-angle),transparent 0 56%,rgba(191,227,255,.14) 63%,rgba(191,227,255,.9) 70%,rgba(255,255,255,.5) 75%,rgba(255,140,60,.55) 80%,transparent 88%);
+  -webkit-mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);-webkit-mask-composite:xor;
+  mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);mask-composite:exclude;
+  pointer-events:none;z-index:2;opacity:0;transition:opacity .4s var(--ease);
+}
+html[data-theme="dark"] .tile::before,html[data-theme="dark"] .ag-token::before{animation:st-rotate 4.8s linear infinite}
+.tile:hover::before,.ag-token::before{opacity:.9}
+@keyframes st-rotate{to{--st-angle:360deg}}
+
+/* live dots and dialog pop */
+.live-dot,.pill.live .dot,.sb-tag i,.sbadge.live i,.sinfo .lv i{box-shadow:0 0 12px 2px rgba(255,80,90,.65)}
+.live-dot{animation:pulse 1.3s infinite,st-live 1.8s ease-out infinite}
+@keyframes st-live{0%{box-shadow:0 0 0 0 rgba(255,80,90,.55)}70%,100%{box-shadow:0 0 0 6px rgba(255,80,90,0)}}
+@keyframes st-pop{from{opacity:0;transform:translateY(16px) scale(.94)}to{opacity:1;transform:none}}
+
+/* working state and motion: reveals rise in one after another, dots pulse, numbers count up */
+.working{margin-left:auto;display:inline-flex;align-items:center;gap:6px;font:500 9.5px/1 var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--frame-dim);background:transparent;padding:0}
+.working i{width:6px;height:6px;border-radius:50%;background:var(--brand);animation:st-dot 1.1s ease-in-out infinite}
+@keyframes st-rise{from{opacity:0;transform:translate3d(0,22px,0)}to{opacity:1;transform:none}}
+@keyframes st-dot{0%,100%{opacity:.25;transform:scale(.8)}50%{opacity:1;transform:scale(1)}}
+@keyframes st-recut{0%{filter:none}55%{filter:brightness(.55) blur(2px)}82%{filter:none}}
+.st-in{animation:st-rise .85s var(--ease) both;animation-delay:calc(var(--i,0) * 70ms)}
+.making{background:linear-gradient(110deg,var(--st-tray) 30%,var(--st-hover) 50%,var(--st-tray) 70%);background-size:220% 100%;animation:st-recut 1.6s linear infinite}
+
+@media (prefers-reduced-motion:reduce){
+  .st-in,.working i,.making,.utabs .ind,.tabs .ind,.btn,.nav-item{animation:none!important;transition:none!important}
+  .app::before,.tile::before,.ag-token::before,.btn::after,.live-dot{animation:none!important}
+  .tile:hover,.plan:hover,.dz-card:hover,.theme-card:hover,.btn:hover{transform:none!important}
+}
+
+/* small screens: the frame fills the screen */
+@media (max-width:900px){
+  .app,.app.mini{grid-template-columns:1fr;padding:0}
+  .side{position:fixed;inset:0 auto 0 0;width:280px;z-index:30;height:100vh;border-radius:0}
+  .app.open .scrim{background:rgba(9,12,17,.55)}
+  main{border-radius:0;height:100vh}
+  html[data-theme="dark"] .app{grid-template-columns:1fr;padding:0;gap:0}
+  html[data-theme="dark"] .side{height:100vh;border-radius:0;box-shadow:none}
+  html[data-theme="dark"] main{height:100vh;border-radius:0;box-shadow:none}
+  html[data-theme="dark"] .topbar{margin:8px 10px 0}
+}
+@media (max-width:640px){
+  .topbar{padding:14px 16px 10px;min-height:56px}
+  .topbar h1{font-size:18px}
+  .content{padding:20px 16px 56px}
+  .hero{padding:28px 4px 30px}
+  .card{padding:18px;border-radius:20px}
+  html[data-theme="dark"] .topbar{padding:8px 12px 8px 6px;min-height:54px}
+  html[data-theme="dark"] .content{padding:18px 16px 56px}
+}
+/* ============================================================ Lucent theme (inspired by the screenshot reference)
+   Deep green-black ambient background, frosted green glass panels, mint controls, pill buttons and compact cards.
+   The existing dark-glass layout rules apply; this block only changes the palette and the green glass surface look. */
+html[data-theme-pref="lucent"]{
+  color-scheme:dark;
+  --brand:#7dedc7;--brand-press:#93f6d5;--brand-ink:#eafff7;--brand-soft:rgba(125,237,199,.14);
+  --brand-line:rgba(125,237,199,.36);--brand-deep:#9af7da;--mint-ink:#b7f4df;
+  --frame:#050d0b;--frame-2:#0b1d18;--frame-line:rgba(183,246,222,.12);--frame-text:#eefbf4;--frame-dim:#8fb0a3;
+  --bg:#07110e;--muted:rgba(213,255,240,.055);--line:rgba(183,246,222,.12);--line-2:rgba(183,246,222,.22);
+  --text:#eefbf4;--dim:#a7c4b8;--faint:#78958a;
+  --good:#5ee6b0;--good-soft:rgba(94,230,176,.13);--bad:#ff8291;--bad-soft:rgba(255,130,145,.14);--live:#ff5d6c;
+  --st-ink:#050d0b;--st-ink-2:#081713;--st-tray:rgba(215,255,239,.06);--st-chip:rgba(125,237,199,.16);
+  --st-hover:rgba(125,237,199,.12);--st-row:rgba(125,237,199,.055);--st-card:rgba(11,30,24,.56);
+  --st-card-line:rgba(183,246,222,.12);--st-top:rgba(7,19,15,.72);
+  --st-primary-bg:linear-gradient(180deg,#a5f8dd 0%,#6fe5bd 100%);--st-primary-fg:#04140f;--st-primary-hover:#aefbe4;
+  --st-rim:inset 1px 1px 0 -1px rgba(214,255,242,.22),inset -1px -1px 0 -1px rgba(214,255,242,.12);
+  --st-rim-strong:inset 1px 1px 0 -1px rgba(214,255,242,.28),inset -1px -1px 0 -1px rgba(214,255,242,.16);
+  --st-rim-soft:inset 1px 1px 0 -1px rgba(214,255,242,.16),inset -1px -1px 0 -1px rgba(214,255,242,.08);
+  --st-rim-on:inset 1px 1px 0 -1px rgba(214,255,242,.34),0 0 24px -10px rgba(125,237,199,.5);
+}
+html[data-theme-pref="lucent"] body{background:var(--frame)}
+html[data-theme-pref="lucent"] .app::before{
+  background:
+    radial-gradient(ellipse 70% 58% at 74% 14%,rgba(70,170,138,.26),transparent 62%),
+    radial-gradient(ellipse 85% 66% at 18% 92%,rgba(32,104,83,.34),transparent 64%),
+    radial-gradient(ellipse 42% 45% at 54% 58%,rgba(52,138,112,.16),transparent 70%),
+    linear-gradient(145deg,#06110e,#081712 54%,#050d0b)!important;
+}
+html[data-theme-pref="lucent"] .side{
+  background:linear-gradient(180deg,rgba(125,237,199,.07),rgba(8,23,18,.56) 42%,rgba(8,23,18,.72)),rgba(6,18,14,.72)!important;
+  border:1px solid rgba(183,246,222,.1);
+}
+html[data-theme-pref="lucent"] main{
+  background:linear-gradient(180deg,rgba(125,237,199,.045),rgba(8,23,18,.38) 46%,rgba(6,17,13,.58)),rgba(7,19,15,.48)!important;
+  border:1px solid rgba(183,246,222,.1);
+}
+html[data-theme-pref="lucent"] .topbar{
+  background:rgba(7,20,16,.52)!important;border:1px solid rgba(183,246,222,.1);box-shadow:var(--st-rim-strong);
+}
+html[data-theme-pref="lucent"] .topbar.stuck{background:rgba(7,20,16,.82)!important}
+html[data-theme-pref="lucent"] .nav-item.on{
+  background:rgba(125,237,199,.15)!important;color:var(--brand-ink)!important;box-shadow:inset 0 0 0 1px rgba(125,237,199,.28),0 0 24px -10px rgba(125,237,199,.45)!important;
+}
+html[data-theme-pref="lucent"] .nav-item.on svg{color:var(--brand-deep)!important}
+html[data-theme-pref="lucent"] .nav-item:hover{background:rgba(125,237,199,.08)}
+html[data-theme-pref="lucent"] .card,
+html[data-theme-pref="lucent"] .composer,
+html[data-theme-pref="lucent"] .tile,
+html[data-theme-pref="lucent"] .job,
+html[data-theme-pref="lucent"] .clip,
+html[data-theme-pref="lucent"] .kpi,
+html[data-theme-pref="lucent"] .livecard,
+html[data-theme-pref="lucent"] .meter,
+html[data-theme-pref="lucent"] .appcard,
+html[data-theme-pref="lucent"] .campcard,
+html[data-theme-pref="lucent"] .cp,
+html[data-theme-pref="lucent"] .dz-card,
+html[data-theme-pref="lucent"] .tp-card,
+html[data-theme-pref="lucent"] .fc,
+html[data-theme-pref="lucent"] .cb-panel .ob,
+html[data-theme-pref="lucent"] .lang-sel,
+html[data-theme-pref="lucent"] .ag-item,
+html[data-theme-pref="lucent"] .theme-card,
+html[data-theme-pref="lucent"] .plan,
+html[data-theme-pref="lucent"] .pop,
+html[data-theme-pref="lucent"] dialog,
+html[data-theme-pref="lucent"] .dlg{
+  background:linear-gradient(180deg,rgba(125,237,199,.075),rgba(11,30,24,.42) 46%,rgba(8,22,17,.56)),rgba(9,25,20,.58)!important;
+  border-color:var(--line)!important;-webkit-backdrop-filter:blur(26px) saturate(145%);backdrop-filter:blur(26px) saturate(145%);box-shadow:var(--st-rim);
+}
+html[data-theme-pref="lucent"] .tile i{background:rgba(125,237,199,.14);color:var(--brand-deep);border:1px solid rgba(125,237,199,.22)}
+html[data-theme-pref="lucent"] .tile b,
+html[data-theme-pref="lucent"] .hero h2{color:#f3fff9;text-shadow:0 2px 30px rgba(2,12,9,.5)}
+html[data-theme-pref="lucent"] .btn{background:rgba(125,237,199,.09);color:var(--brand-ink);border:1px solid rgba(183,246,222,.2)}
+html[data-theme-pref="lucent"] .btn:hover{background:rgba(125,237,199,.16);color:#fff}
+html[data-theme-pref="lucent"] .btn.primary,
+html[data-theme-pref="lucent"] .btn.dark,
+html[data-theme-pref="lucent"] .btn.save{
+  background:linear-gradient(180deg,#abf9e1 0%,#6fe5bd 100%)!important;border-color:rgba(171,249,225,.7)!important;color:var(--st-primary-fg)!important;
+  box-shadow:inset 1px 1px 0 -1px rgba(255,255,255,.65),0 12px 32px -16px rgba(111,229,189,.7)!important;
+}
+html[data-theme-pref="lucent"] .btn.primary:hover,
+html[data-theme-pref="lucent"] .btn.dark:hover,
+html[data-theme-pref="lucent"] .btn.save:hover{background:#b6fbe6!important;color:var(--st-primary-fg)!important}
+html[data-theme-pref="lucent"] :where(input:not([type=checkbox],[type=radio],[type=file],[type=range]),select,textarea){
+  background:var(--muted)!important;border-color:rgba(183,246,222,.18)!important;color:var(--text)!important;
+}
+html[data-theme-pref="lucent"] :where(input:not([type=checkbox],[type=radio],[type=file],[type=range]),select,textarea):focus{
+  background:rgba(213,255,240,.08)!important;border-color:var(--brand)!important;box-shadow:0 0 0 3px rgba(125,237,199,.12);
+}
+html[data-theme-pref="lucent"] .utabs,
+html[data-theme-pref="lucent"] .tabs,
+html[data-theme-pref="lucent"] .ttabs,
+html[data-theme-pref="lucent"] .segs,
+html[data-theme-pref="lucent"] .seg{background:var(--muted);border:1px solid rgba(183,246,222,.1)}
+html[data-theme-pref="lucent"] .utabs .ind,
+html[data-theme-pref="lucent"] .tabs .ind{background:rgba(125,237,199,.16)!important;border-color:rgba(125,237,199,.3)!important;box-shadow:inset 1px 1px 0 -1px rgba(230,255,246,.35),0 0 20px -8px rgba(125,237,199,.55)!important}
+html[data-theme-pref="lucent"] th{color:var(--frame-dim);letter-spacing:.13em}
+html[data-theme-pref="lucent"] td{border-top-color:rgba(183,246,222,.1)}
+html[data-theme-pref="lucent"] tr:hover>td{background:rgba(125,237,199,.055)}
+html[data-theme-pref="lucent"] .pill{background:rgba(125,237,199,.12);color:var(--mint-ink);border-color:rgba(125,237,199,.22)}
+html[data-theme-pref="lucent"] .pill.warn{background:rgba(245,200,120,.12);color:#ffdca5;border-color:rgba(245,200,120,.25)}
+html[data-theme-pref="lucent"] .pill.bad{background:rgba(255,130,145,.13);color:#ffaab4;border-color:rgba(255,130,145,.25)}
+html[data-theme-pref="lucent"] .empty,
+html[data-theme-pref="lucent"] .side-card{background:rgba(213,255,240,.045);border:1px solid rgba(183,246,222,.1)}
+html[data-theme-pref="lucent"] .led{background:var(--brand)}
+html[data-theme-pref="lucent"] ::selection{background:rgba(125,237,199,.28)}
+html[data-theme-pref="lucent"] ::-webkit-scrollbar-thumb{background:#1d4a3c;border-color:#07110e}
+html[data-theme-pref="lucent"] .theme-card.active{border-color:rgba(125,237,199,.7)!important;background:rgba(125,237,199,.1)!important;box-shadow:0 0 0 1px rgba(125,237,199,.22),0 16px 40px -26px rgba(125,237,199,.55)}
+html[data-theme-pref="lucent"] .theme-card.active .theme-tag{background:var(--brand);color:var(--st-primary-fg)}
+/* hardcoded white pieces from the light theme, now green glass */
+html[data-theme-pref="lucent"] .upd-card{background:rgba(125,237,199,.1);border-color:rgba(183,246,222,.2);color:var(--brand-ink)}
+html[data-theme-pref="lucent"] .upd-card:hover{border-color:rgba(125,237,199,.6);background:rgba(125,237,199,.16)}
+html[data-theme-pref="lucent"] .upd-card.warn{background:rgba(255,130,145,.12);border-color:rgba(255,130,145,.3);color:#ffd7dc}
+html[data-theme-pref="lucent"] .upd-card .upd-tag{background:rgba(125,237,199,.2);color:#d7fff2}
+html[data-theme-pref="lucent"] .upd-card.warn .upd-tag{background:#d94858;color:#fff}
+html[data-theme-pref="lucent"] .wn-hero{background:radial-gradient(120% 140% at 0% 0%,rgba(125,237,199,.2) 0%,rgba(11,30,24,.64) 48%,rgba(8,22,17,.7) 100%);border-color:rgba(183,246,222,.12)}
+html[data-theme-pref="lucent"] .wn-page .wn-hero{border-color:rgba(183,246,222,.14);box-shadow:var(--st-rim)}
+html[data-theme-pref="lucent"] .wn-k{background:var(--brand-soft);border-color:rgba(125,237,199,.3);color:var(--mint-ink)}
+html[data-theme-pref="lucent"] .wn-tile,
+html[data-theme-pref="lucent"] .wn-big{background:rgba(11,30,24,.52);border-color:var(--line);box-shadow:var(--st-rim)}
+html[data-theme-pref="lucent"] .wn-ic{background:rgba(125,237,199,.15);color:var(--brand-deep);border:1px solid rgba(125,237,199,.22)}
+html[data-theme-pref="lucent"] .wn-tile h3 em,
+html[data-theme-pref="lucent"] .wn-big h3 em{background:rgba(125,237,199,.85);color:var(--st-primary-fg)}
+html[data-theme-pref="lucent"] .wn-x{color:var(--dim)}
+html[data-theme-pref="lucent"] .wn-x:hover{background:rgba(125,237,199,.12);color:#fff}
+html[data-theme-pref="lucent"] .wn-art.styles{background:linear-gradient(135deg,#0e372c,#1b5746)}
+html[data-theme-pref="lucent"] .wn-art.play{background:linear-gradient(135deg,#0b2c24,#155243)}
+html[data-theme-pref="lucent"] .wn-art.cam{background:linear-gradient(135deg,#0d3229,#1a4c3e)}
+html[data-theme-pref="lucent"] .wn-art.lang{background:linear-gradient(135deg,#0b2b23,#164a3c)}
+html[data-theme-pref="lucent"] .wn-foot{border-top-color:rgba(183,246,222,.1)}
+html[data-theme-pref="lucent"] .fp-row{background:rgba(213,255,240,.055);border-color:rgba(183,246,222,.12)}
+html[data-theme-pref="lucent"] .fp-row:hover{background:rgba(125,237,199,.12)}
+html[data-theme-pref="lucent"] .fp-row.on{background:rgba(125,237,199,.16);border-color:rgba(125,237,199,.45)}
+html[data-theme-pref="lucent"] :is(.gta-th,.fp-th,.lc-media,.fc-cover,.cp-top,.peek-player){
+  background:linear-gradient(135deg,rgba(28,88,70,.85),rgba(9,27,22,.95));
+}
+html[data-theme-pref="lucent"] :is(.cchip,.rbox,.tr-card,.tr-chip,.ce-days button,.ce-step button,.ce2-r,.cp9-hook,.ph9 .pv-hook,.wa-hook,.tp9-hook,.tpe-opt,.cpg-step,.cpg-chip,.cpg-in,.cpg-adv,.cpg-bar,.cpg-vids,.cmp-setup li,.mc-row,.mc-chip,.campbar .pick-btn,.campbar .tpc-btn,.campbar .cb-opt,.cmp-prog>span:not(.grow),.ce-chips button,.wa-langs span,.sch-tb,.sch-cal,.sch-side2,.sch-addb,.sch-mc,.sch-post,.sch-tech code,.sch-cell,.sch-tg,.sch-tgh){
+  background:rgba(213,255,240,.06);border-color:rgba(183,246,222,.14);color:var(--text);
+}
+html[data-theme-pref="lucent"] :is(.cchip,.tr-chip){-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}
+html[data-theme-pref="lucent"] :is(.ce-days button:hover,.sch-plus:hover,.mc-row:hover,.tpe-opt:hover,.sch-card.sch-card:hover){background:rgba(125,237,199,.12);border-color:rgba(125,237,199,.3);color:#fff}
+html[data-theme-pref="lucent"] :is(.ce-days button.on,.tpe-opt.on,.mc-chip.on,.cpg-chip.on,.cmp-styles button.on,.segs button.on,.tr-chip.on){background:rgba(125,237,199,.18)!important;border-color:rgba(125,237,199,.5)!important;color:var(--brand-ink)}
+html[data-theme-pref="lucent"] :is(.sch-wc.sch-day:not(.today):not(.past),.sch-md.sch-day:not(.today):not(.past):not(.out)){background:rgba(9,25,20,.72);border-color:rgba(183,246,222,.14)}
+html[data-theme-pref="lucent"] .sch-card.sch-card{background:rgba(9,25,20,.72);border-color:rgba(183,246,222,.14);border-left-color:var(--brand)}
+html[data-theme-pref="lucent"] .sch-card.warn em{color:#ffdca5}
+html[data-theme-pref="lucent"] :is(.sch-md.sch-day.past,.sch-md.sch-day.out){background:rgba(8,22,17,.52);border-color:rgba(183,246,222,.14)}
+html[data-theme-pref="lucent"] .sch-md.sch-day.today{background:rgba(125,237,199,.12);border-color:rgba(183,246,222,.14)}
+html[data-theme-pref="lucent"] .sch-md.sch-day.can:hover{background:rgba(125,237,199,.1)}
+html[data-theme-pref="lucent"] .sch-md.sch-day.over{background:rgba(125,237,199,.16)}
+html[data-theme-pref="lucent"] .sch-wc.today .sch-wh span{background:var(--brand);color:var(--st-primary-fg)}
+/* mint fills need dark ink, and cream boxes need the green glass */
+html[data-theme-pref="lucent"] .cpg-brief{background:rgba(213,255,240,.05);color:var(--dim)}
+html[data-theme-pref="lucent"] .cf-n{background:rgba(125,237,199,.12);color:var(--mint-ink)}
+html[data-theme-pref="lucent"] .badge{background:rgba(8,22,17,.82);color:var(--text)}
+html[data-theme-pref="lucent"] .badge.s-hi{background:var(--brand);color:var(--st-primary-fg)}
+html[data-theme-pref="lucent"] .badge.s-mid{background:rgba(245,200,120,.16);color:#ffdca5}
+html[data-theme-pref="lucent"] :is(.cpg-nav button.on,.cpg-nav button.on em,.cpg-nav em.need,.cpg-step.done .cpg-n,.cp-rate,.sch-tcol button.on,.sch-dh2.today b,.sch-ok,.ce3-g button.on,.cf li.done .cf-n,.cf li.now .cf-n){color:var(--st-primary-fg)}
+html[data-theme-pref="lucent"] .sch-tgh{background:rgba(8,23,18,.92)}
+html[data-theme-pref="lucent"] .tpe-pre .tpe-opt{background:rgba(11,30,24,.78);border-color:rgba(183,246,222,.16)}
+html[data-theme-pref="lucent"] .fc.on{border-color:rgba(125,237,199,.5)}
+html[data-theme-pref="lucent"] .fc-av{border-color:#081712;background:rgba(125,237,199,.12);color:var(--mint-ink)}
+html[data-theme-pref="lucent"] .step .n{background:rgba(125,237,199,.16);border-color:rgba(125,237,199,.3);color:var(--mint-ink)}
+html[data-theme-pref="lucent"] :is(.lc .btn.on:hover,.fc .btn.on:hover){background:rgba(125,237,199,.22)}
+html[data-theme-pref="lucent"] .ai-home{background:var(--muted);border-color:var(--line)}
+html[data-theme-pref="lucent"] .ag-token code{background:var(--brand-soft);color:var(--mint-ink)}
+.lucent-theme-preview{background:#06110e;position:relative}
+.lucent-theme-preview::before{content:"";position:absolute;inset:0;background:radial-gradient(ellipse 70% 60% at 70% 15%,rgba(70,170,138,.42),transparent 65%),radial-gradient(ellipse 70% 65% at 20% 90%,rgba(32,104,83,.5),transparent 65%)}
+.lucent-theme-preview .preview-mock{background:rgba(9,28,22,.78);border-color:rgba(183,246,222,.18);position:relative}
+.lucent-theme-preview .mock-nav{background:#7dedc7;width:56%}
+.lucent-theme-preview .mock-card{background:rgba(125,237,199,.14)}
+.lucent-theme-preview .preview-badge{background:rgba(125,237,199,.18);color:#9af7da}
+
+/* ============================================================ agent autopilot screens */
+.ap-hero{position:relative;overflow:hidden}
+.ap-hero-top{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:18px}
+.ap-eyebrow{display:inline-flex;align-items:center;gap:8px;font:600 10px/1 var(--mono);letter-spacing:.16em;text-transform:uppercase;color:var(--brand-deep);margin-bottom:8px}
+.ap-eyebrow svg{width:13px;height:13px}
+.ap-hero h2{font-size:20px;letter-spacing:-.02em;color:var(--brand-ink);margin:0 0 6px}
+.ap-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.ap-pipe{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px}
+.ap-step{position:relative;display:flex;flex-direction:column;align-items:flex-start;gap:6px;padding:14px 14px 13px;border:1px solid var(--line);border-radius:var(--r);background:var(--muted);cursor:pointer;text-align:left;color:var(--text);font:inherit;min-width:0;transition:border-color .15s ease,background-color .15s ease,transform .15s ease}
+.ap-step:hover{border-color:var(--brand-line);background:#fff;transform:translateY(-1px)}
+html[data-theme="dark"] .ap-step:hover{background:rgba(255,255,255,.09)}
+.ap-step .ap-n{font:600 9.5px/1 var(--mono);letter-spacing:.12em;color:var(--faint)}
+.ap-step .ap-ic{width:30px;height:30px;border-radius:9px;background:var(--brand-soft);color:var(--brand-deep);display:grid;place-items:center}
+.ap-step .ap-ic svg{width:16px;height:16px}
+.ap-step b{font-size:22px;font-weight:600;letter-spacing:-.03em;color:var(--brand-ink);font-variant-numeric:tabular-nums;line-height:1.1}
+.ap-step strong{font-size:13px;font-weight:600;color:var(--brand-ink);line-height:1.25}
+.ap-step small{font-size:11.5px;color:var(--dim);line-height:1.35;overflow-wrap:anywhere}
+.ap-step .ap-go{margin-top:2px;font-size:12px;font-weight:600;color:var(--brand-deep);display:inline-flex;align-items:center;gap:4px}
+.ap-step .ap-go svg{width:13px;height:13px}
+.ap-step.ok{border-color:var(--good)}
+.ap-step.warn{border-color:var(--brand-line)}
+.ap-step.bad{border-color:var(--bad)}
+.ap-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start;margin-bottom:16px}
+.ap-grid .card{margin-bottom:0}
+.ap-svc{display:flex;align-items:flex-start;gap:12px;padding:12px 0;border-bottom:1px solid var(--line)}
+.ap-svc:last-child{border-bottom:0;padding-bottom:0}
+.ap-svc:first-child{padding-top:0}
+.ap-svc .ap-sic{width:32px;height:32px;flex:none;border-radius:9px;background:var(--muted);color:var(--brand-deep);display:grid;place-items:center}
+.ap-svc .ap-sic svg{width:17px;height:17px}
+.ap-svc .ap-sbody{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
+.ap-svc .ap-shead{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.ap-svc .ap-shead b{font-size:13.5px;color:var(--brand-ink)}
+.ap-svc .ap-sbody small{font-size:12px;color:var(--dim);line-height:1.4;overflow-wrap:anywhere}
+.ap-svc .ap-sact{flex:none;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.ap-att{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:var(--r-sm);background:var(--muted);margin-bottom:8px;font-size:13px;line-height:1.4}
+.ap-att:last-child{margin-bottom:0}
+.ap-att svg{width:16px;height:16px;flex:none;color:var(--brand-deep)}
+.ap-att.bad svg{color:var(--bad)}
+.ap-att span{flex:1;min-width:0;overflow-wrap:anywhere}
+.ap-att.ok{background:var(--good-soft)}
+.ap-att.ok svg{color:var(--good)}
+.ap-list{display:flex;flex-direction:column;gap:8px}
+.ap-run{display:flex;align-items:center;gap:10px;padding:11px 12px;border:1px solid var(--line);border-radius:var(--r-sm);flex-wrap:wrap}
+.ap-run .ap-rbody{flex:1;min-width:200px;display:flex;flex-direction:column;gap:2px}
+.ap-run .ap-rbody b{font-size:13.5px;color:var(--brand-ink)}
+.ap-run .ap-rbody small{font-size:12px;color:var(--dim);overflow-wrap:anywhere}
+.pu-panel{border:1px solid var(--line);border-radius:var(--r-sm);padding:10px 12px;margin:8px 0;font-size:13px;color:var(--text);background:var(--muted);overflow-wrap:anywhere}
+.pu-panel > * + *{margin-top:8px}
+.pu-panel table{min-width:860px}
+.pu-panel :is(td,th):nth-child(2){min-width:130px}
+.pu-chk{width:16px;height:16px;margin:0;accent-color:var(--brand);cursor:pointer}
+.ap-run.kit-row{display:block}
+.kit-head{display:flex;gap:10px;align-items:flex-start;flex-wrap:wrap;margin-bottom:6px}
+.kit-headtext{flex:1 1 100%;min-width:0;display:flex;flex-direction:column;gap:2px}
+.kit-headtext b{font-size:13.5px;color:var(--brand-ink)}
+.kit-headtext small{font-size:12px;color:var(--dim);overflow-wrap:anywhere}
+.kit-head .ag-acts{margin-left:auto;justify-content:flex-end;min-width:0}
+.ap-run.kit-row .ap-rbody{min-width:0;gap:6px}
+.ap-stages{display:flex;align-items:center;gap:0;flex-wrap:wrap;margin:10px 0 2px}
+.ap-stage{display:inline-flex;align-items:center;gap:5px;font-size:11px;color:var(--faint);font-weight:600}
+.ap-stage i{width:18px;height:18px;border-radius:50%;border:1.5px solid var(--line-2);display:grid;place-items:center;font-style:normal;font-size:9px;background:#fff}
+html[data-theme="dark"] .ap-stage i{background:transparent}
+.ap-stage.on{color:var(--brand-deep)}
+.ap-stage.on i{border-color:var(--brand);background:var(--brand);color:var(--brand-ink)}
+.ap-stage.done{color:var(--good)}
+.ap-stage.done i{border-color:var(--good);background:var(--good);color:#fff}
+.ap-stage-line{width:18px;height:1px;background:var(--line-2);margin:0 6px}
+.ap-chart{width:100%;height:auto;display:block}
+.ap-chart .gl{stroke:var(--line);stroke-width:1}
+.ap-chart text{fill:var(--faint);font-size:10px;font-family:var(--mono)}
+.ap-chart .b1{fill:var(--brand);opacity:.9}
+.ap-chart .none{fill:var(--faint);font-size:12px}
+.ap-camp{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.ap-crow{display:flex;gap:10px;align-items:center;padding:11px 12px;border:1px solid var(--line);border-radius:var(--r-sm);min-width:0}
+.ap-crow img,.ap-crow .ap-cnone{width:44px;height:44px;border-radius:10px;object-fit:cover;flex:none;background:var(--muted)}
+.ap-crow .ap-cnone{display:grid;place-items:center;font-weight:700;color:var(--brand-deep)}
+.ap-crow .ap-cbody{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.ap-crow b{font-size:13px;color:var(--brand-ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ap-crow small{font-size:11.5px;color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ap-thumb{width:54px;height:96px;border-radius:8px;object-fit:cover;flex:none;background:var(--muted);border:1px solid var(--line)}
+.ap-note{font-size:12px;color:var(--dim);line-height:1.45;margin-top:10px}
+@media (max-width:1000px){.ap-pipe{grid-template-columns:repeat(2,minmax(0,1fr))}.ap-grid{grid-template-columns:1fr}}
+@media (max-width:640px){.ap-pipe,.ap-camp{grid-template-columns:1fr}.ap-step b{font-size:19px}}
 </style>
 <script>
-(function(){try{var p=localStorage.getItem("cutit_theme")||"system";var d=p==="system"?(window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light"):p;document.documentElement.setAttribute("data-theme",d);document.documentElement.setAttribute("data-theme-pref",p);}catch(e){}})();
+/* Pick the saved theme before first paint. One-time move (v2 key) moves users without a saved theme, or on System, to Lucent. */
+(function(){try{var prefs=["lucent","dark","light","system"],p=localStorage.getItem("cutit_theme");if(!localStorage.getItem("cutit_theme_v2")){if(!p||p==="system"){p="lucent";localStorage.setItem("cutit_theme",p);}localStorage.setItem("cutit_theme_v2","1");}if(prefs.indexOf(p)<0)p="lucent";var d=p==="system"?(window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light"):(p==="light"?"light":"dark");document.documentElement.setAttribute("data-theme",d);document.documentElement.setAttribute("data-theme-pref",p);}catch(e){document.documentElement.setAttribute("data-theme","dark");document.documentElement.setAttribute("data-theme-pref","lucent");}})();
 </script>
 </head>
 <body>
@@ -2514,7 +3139,8 @@ const I = {
  "file": "<path d=\"M213.66,82.34l-56-56A8,8,0,0,0,152,24H56A16,16,0,0,0,40,40V216a16,16,0,0,0,16,16H200a16,16,0,0,0,16-16V88A8,8,0,0,0,213.66,82.34ZM160,51.31,188.69,80H160ZM200,216H56V40h88V88a8,8,0,0,0,8,8h48V216Z\"/>",
  "sun": "<path d=\"M128,40a8,8,0,0,1,8-8V16a8,8,0,0,0-16,0V32A8,8,0,0,1,128,40Zm0,176a8,8,0,0,1-8,8v16a8,8,0,0,0,16,0V224A8,8,0,0,1,128,216ZM40,128a8,8,0,0,1-8-8H16a8,8,0,0,0,0,16H32A8,8,0,0,1,40,128Zm184,0a8,8,0,0,1,8-8h16a8,8,0,0,0,0,16H232A8,8,0,0,1,224,128ZM65.66,65.66a8,8,0,0,1,0-11.31L54.34,43A8,8,0,0,0,43,54.34L54.34,65.66A8,8,0,0,1,65.66,65.66ZM190.34,190.34a8,8,0,0,1,0,11.32L201.66,213a8,8,0,0,0,11.32-11.32L201.66,190.34A8,8,0,0,1,190.34,190.34ZM65.66,190.34a8,8,0,0,1-11.32,0L43,201.66A8,8,0,0,0,54.34,213l11.32-11.32A8,8,0,0,1,65.66,190.34ZM190.34,65.66a8,8,0,0,1,11.32,0L213,54.34A8,8,0,0,0,201.66,43L190.34,54.34A8,8,0,0,1,190.34,65.66ZM128,72a56,56,0,1,0,56,56A56.06,56.06,0,0,0,128,72Zm0,96a40,40,0,1,1,40-40A40,40,0,0,1,128,168Z\"/>",
  "laptop": "<path d=\"M232,176H216V64a16,16,0,0,0-16-16H56A16,16,0,0,0,40,64V176H24a8,8,0,0,0,0,16H232a8,8,0,0,0,0-16ZM56,64H200V176H56ZM128,196a8,8,0,0,1,8,8,8,8,0,0,1-16,0A8,8,0,0,1,128,196Z\"/>",
- "paperplane": "<path d=\"M227.32,28.68a16,16,0,0,0-15.66-4.08l-.15,0L19.57,82.84a16,16,0,0,0-2.49,29.8L102,154l41.3,84.87A15.86,15.86,0,0,0,157.74,248q.69,0,1.38-.06a15.88,15.88,0,0,0,14-11.51l58.2-191.94c0-.05,0-.1,0-.15A16,16,0,0,0,227.32,28.68ZM157.83,231.85l-.05.14,0-.07-40.06-82.3,48-48a8,8,0,0,0-11.31-11.31l-48,48L24.08,98.25l-.07,0,.14,0L216,40Z\"/>"
+ "paperplane": "<path d=\"M227.32,28.68a16,16,0,0,0-15.66-4.08l-.15,0L19.57,82.84a16,16,0,0,0-2.49,29.8L102,154l41.3,84.87A15.86,15.86,0,0,0,157.74,248q.69,0,1.38-.06a15.88,15.88,0,0,0,14-11.51l58.2-191.94c0-.05,0-.1,0-.15A16,16,0,0,0,227.32,28.68ZM157.83,231.85l-.05.14,0-.07-40.06-82.3,48-48a8,8,0,0,0-11.31-11.31l-48,48L24.08,98.25l-.07,0,.14,0L216,40Z\"/>",
+ "robot": "<path d=\"M200,48H160V24a8,8,0,0,0-16,0V48H112V24a8,8,0,0,0-16,0V48H56A16,16,0,0,0,40,64V208a16,16,0,0,0,16,16H200a16,16,0,0,0,16-16V64A16,16,0,0,0,200,48Zm0,160H56V64H200ZM80,96a16,16,0,1,1,16,16A16,16,0,0,1,80,96Zm80,0a16,16,0,1,1,16,16A16,16,0,0,1,160,96Zm-88,72h112a8,8,0,0,1,0,16H72a8,8,0,0,1,0-16Z\"/>"
 };
 const ic = n => `<svg viewBox="0 0 256 256" aria-hidden="true">${I[n] || ""}</svg>`;
 const navIc = (n, v) => ic(S.view === v && I[n + "_f"] ? n + "_f" : n);
@@ -2546,13 +3172,17 @@ function ini(s) {
 }
 const ThemeManager = {
   KEY: "cutit_theme",
-  getPreference() { try { return localStorage.getItem(this.KEY) || "system"; } catch { return "system"; } },
+  // Order is also the click cycle: Lucent -> Dark -> Light -> System.
+  PREFS: ["lucent", "dark", "light", "system"],
+  NAMES: { lucent: "Lucent", dark: "Dark", light: "Light" },
+  ICONS: { lucent: "bolt", dark: "moon", light: "sun", system: "laptop" },
+  getPreference() { try { const p = localStorage.getItem(this.KEY); return this.PREFS.includes(p) ? p : "lucent"; } catch { return "lucent"; } },
   getSystemTheme() { return (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches) ? "dark" : "light"; },
   getResolvedTheme() { const p = this.getPreference(); return p === "system" ? this.getSystemTheme() : (p === "light" ? "light" : "dark"); },
-  getIcon() { const p = this.getPreference(); return p === "system" ? "laptop" : (this.getResolvedTheme() === "dark" ? "moon" : "sun"); },
-  getLabel() { const p = this.getPreference(); return p === "system" ? `System (${this.getResolvedTheme() === "dark" ? "Dark" : "Light"})` : (p === "light" ? "Light" : "Dark"); },
-  setTheme(pref) { if (!["system", "dark", "light"].includes(pref)) pref = "system"; try { localStorage.setItem(this.KEY, pref); } catch {} this.apply(); },
-  cycle() { const p = this.getPreference(); const next = p === "system" ? "light" : p === "light" ? "dark" : "system"; this.setTheme(next); toast(`Theme: ${this.getLabel()}`); return next; },
+  getIcon() { return this.ICONS[this.getPreference()]; },
+  getLabel() { const p = this.getPreference(); return p === "system" ? `System (${this.getResolvedTheme() === "dark" ? "Dark" : "Light"})` : this.NAMES[p]; },
+  setTheme(pref) { if (!this.PREFS.includes(pref)) pref = "lucent"; try { localStorage.setItem(this.KEY, pref); } catch {} this.apply(); },
+  cycle() { const i = this.PREFS.indexOf(this.getPreference()); const next = this.PREFS[(i + 1) % this.PREFS.length]; this.setTheme(next); toast(`Theme: ${this.getLabel()}`); return next; },
   apply() {
     const pref = this.getPreference(), resolved = this.getResolvedTheme();
     document.documentElement.setAttribute("data-theme", resolved);
@@ -2567,7 +3197,27 @@ const ThemeManager = {
 };
 
 const cache = new WeakMap();
-function put(el, html) { if (el && cache.get(el) !== html) { cache.set(el, html); el.innerHTML = html; } }
+function put(el, html) { if (el && cache.get(el) !== html) { cache.set(el, html); el.innerHTML = html; stIn(el); } }
+// Studio-style motion: new page blocks rise in one after another; analytics numbers count up.
+function stIn(el) {
+  if (!el || !el.closest || !el.closest("#view")) return;
+  const kids = el.id === "view" || el.id === "agents" ? [...el.children] : [el];
+  kids.forEach((c, i) => { if (!c.classList) return; c.classList.remove("st-in"); void c.offsetWidth; c.style.setProperty("--i", Math.min(i, 7)); c.classList.add("st-in"); });
+  stCountUp(el);
+}
+function stCountUp(root) {
+  if (!root || !root.querySelectorAll) return;
+  const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  root.querySelectorAll("[data-count]").forEach(el => {
+    if (el.dataset.stCounted) return; el.dataset.stCounted = "1";
+    const to = +el.dataset.count || 0; if (reduce || to <= 0) return;
+    const money = el.hasAttribute("data-count-money");
+    const fmt = n => money ? "$" + n.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2}) : Math.round(n).toLocaleString();
+    const t0 = performance.now(), dur = 760;
+    const step = now => { const k = Math.min(1, (now - t0) / dur), e = 1 - Math.pow(1 - k, 3); el.textContent = fmt(to * e); if (k < 1) requestAnimationFrame(step); else el.textContent = fmt(to); };
+    el.textContent = fmt(0); requestAnimationFrame(step);
+  });
+}
 function ask(title, text, okLabel = "Confirm", danger = false) {
   return new Promise(res => {
     const d = $("#formdlg");
@@ -3018,6 +3668,7 @@ function drawShell() {  const nav = (v, icon, label, extra = "") => `<button cla
     nav("discover", navIc("radio", "discover"), "Streamers", S.creators.length ? `<span class="count" title="Your streamers">${S.creators.length}</span>` : "") +
     nav("campaigns", navIc("money", "campaigns"), "Campaigns", S.mc.list.length ? `<span class="count" title="Your campaigns">${S.mc.list.length}</span>` : "") +
     (postSoon() ? "" : nav("schedule", navIc("cal", "schedule"), "Schedule", schDot())) +
+    nav("agents", navIc("robot", "agents"), "Agents") +
     `<h4><span>Your streamers</span></h4>` +
     [...S.creators].sort((a, b) => (!!b.live_job - !!a.live_job) || (!!liveOn(b).length - !!liveOn(a).length)).map(c => nav("c:" + c.id, cav(c), c.name,
       c.live_job ? `<span class="sb-tag rec" title="Recording now"><i></i>Rec</span>`
@@ -3034,11 +3685,12 @@ function drawShell() {  const nav = (v, icon, label, extra = "") => `<button cla
       <button class="icon-btn bell" data-act="bell" title="Notifications" aria-label="Notifications${S.status.unread ? `, ${S.status.unread} new` : ""}" aria-haspopup="dialog">${ic("bell")}${S.status.unread ? `<span class="dotn">${S.status.unread > 9 ? "9+" : S.status.unread}</span>` : ""}</button></div>` : ""));
   const c = creator();
   const recording = S.creators.filter(x => x.live_job).length;
-  let title = {overview:"Home", multistream:"Multi-Stream", library:"All videos", settings:"Settings", styles:"Styles", usage:"AI", discover:"Streamers", campaigns:"Campaigns", schedule:"Schedule", updates:"What's new"}[S.view] || "", sub = "", act = "";
+  let title = {overview:"Home", multistream:"Multi-Stream", library:"All videos", settings:"Settings", styles:"Styles", usage:"AI", discover:"Streamers", campaigns:"Campaigns", schedule:"Schedule", updates:"What's new", agents:"Agents"}[S.view] || "", sub = "", act = "";
   if (S.view === "usage") sub = "Your AI service and key, and what the AI has been used for.";
   if (S.view === "campaigns") sub = "Brands pay you per view.";
   if (S.view === "discover") sub = "Clipped live, 24/7.";
   if (S.view === "schedule") sub = "When your clips go out.";
+  if (S.view === "agents") sub = "Your clipping agent: campaigns, runs, approvals, posts and results.";
   if (S.view === "multistream") sub = "Watch, auto-clip and auto-post up to 6 streams at once.";
   if (S.view === "overview") sub = `${greeting()}. ${S.creators.length} streamer${S.creators.length === 1 ? "" : "s"}${recording ? `, ${recording} recording now` : ""}.`;
   if (S.view === "library") sub = "Every video and recording.";
@@ -3777,6 +4429,7 @@ function drawCampView() {
     const flow = campFlow();
     box.innerHTML = `${flow ? `<div class="cf-card">${flow}</div>` : ""}<div class="cp-tools"><label class="cp-search">${ic("search")}<input id="cp_q" type="search" autocomplete="off" placeholder="Search campaigns or brands" aria-label="Search campaigns"></label>
       <select id="cp_sort" class="cp-sort" aria-label="Sort campaigns"><option value="popular">Most popular</option><option value="rate">Highest pay</option><option value="left">Most budget left</option><option value="new">Newest</option></select>
+      <button type="button" class="btn sm" data-act="agcheckcamp" title="Check Content Rewards now instead of waiting for the background check">${ic("up")}Check now</button>
       <span class="cp-note" id="cp_note"></span></div><div id="cp_grid"></div>`;
     $("#cp_q").value = S.cp.q; $("#cp_sort").value = S.cp.sort;
     $("#cp_q").addEventListener("input", e => { S.cp.q = e.target.value; drawCampaigns(); });
@@ -3809,7 +4462,7 @@ function drawCampView() {
 }
 async function loadCampaigns() {
   drawCampaigns();
-  try { const r = await api("/api/campaigns"); S.cp.rows = r.campaigns; S.cp.source = r.source; S.cp.err = ""; }
+  try { const r = await api("/api/campaigns"); S.cp.rows = r.campaigns; S.cp.source = r.source; S.cp.checked = r.last_checked || ""; S.cp.checkedOk = r.checked_ok; S.cp.checkErr = r.check_error || ""; S.cp.err = ""; }
   catch (e) { S.cp.err = e.message; }
   S.cp.at = Date.now();
   drawCampaigns(); drawHomeCamps(); drawShell();
@@ -3837,7 +4490,9 @@ function drawCampaigns() {
   let rows = all.filter(r => !q || (r.title + " " + r.brand + " " + r.category + " " + r.about).toLowerCase().includes(q));
   const by = {rate: (a, b) => b.rate - a.rate, left: (a, b) => b.left - a.left, new: (a, b) => b.launched - a.launched}[S.cp.sort];
   if (by) rows = [...rows].sort(by);
-  put($("#cp_note"), `${all.length} campaigns · paid per 1K views on ${esc(S.cp.source || "Content Rewards")}`);
+  const when = S.cp.checked && !isNaN(new Date(S.cp.checked)) ? ` · last checked ${new Date(S.cp.checked).toLocaleString([], {month: "short", day: "numeric", hour: "2-digit", minute: "2-digit"})}` : "";
+  const bad = S.cp.checkErr ? ` · last check failed: ${S.cp.checkErr}` : (S.cp.checkedOk === false && S.cp.checked ? " · last check failed" : "");
+  put($("#cp_note"), `${all.length} campaigns · paid per 1K views on ${esc(S.cp.source || "Content Rewards")}${when}${esc(bad)}`);
   put(box, rows.length ? `<div class="cp-grid">${rows.map(r => cpCard(r)).join("")}</div>` : `<div class="dz-empty">No campaign matches that search.</div>`);
 }
 // Home: the four most popular campaigns, under the live streams
@@ -3871,7 +4526,7 @@ document.addEventListener("change", async e => {
   catch (err) { toast(err.message, "bad"); } finally { b.disabled = false; $(".pv", p).textContent = "Add to a creator"; }
 });
 
-const ROUTES = {overview: "", multistream: "multistream", library: "videos", settings: "settings", usage: "ai", styles: "styles", discover: "live", campaigns: "campaigns", schedule: "schedule", updates: "updates"};
+const ROUTES = {overview: "", multistream: "multistream", library: "videos", settings: "settings", usage: "ai", styles: "styles", discover: "live", campaigns: "campaigns", schedule: "schedule", updates: "updates", agents: "agents"};
 function pathFor(v, tab) {
   if (v.startsWith("c:")) return `/app/creators/${encodeURIComponent(v.slice(2))}${tab && tab !== "clips" ? "/" + tab : ""}`;
   if (v === "settings") return "/app/settings" + (tab ? "/" + tab : "");
@@ -3929,6 +4584,7 @@ function go(v, tab, fromHistory) {
   else if (v === "campaigns") { view.innerHTML = campaignsPage(); campaignsWire(); loadCampaigns(); loadMyCamps().then(drawCampView); }
   else if (v === "updates") view.innerHTML = updatesPage();
   else if (v === "schedule") { view.innerHTML = `<div id="sched"></div>`; schMarkSeen(); loadSchedule(); }
+  else if (v === "agents") { view.innerHTML = `<div id="agents"></div>`; loadAgents(); }
   else view.innerHTML = `<div id="stream"></div><div id="cbody"></div>`;   // the live player stays put across tabs: no restart, no rebuffer
   if ($("#add")) drawAdd(v === "overview" ? "hero" : "compact");
   if (v === "overview" && window.GradientASCII) { try { const dk = ThemeManager.getResolvedTheme() === "dark"; window._gaStop = GradientASCII($("#appAscii"), {colors: dk ? ["#ffb27a", "#ff8b33", "#4a2a18", "#2d1a10", "#18120f"] : ["#ffb27a", "#ffffff", "#ffd2ae", "#ffe0c2", "#fff1e6"], shape: "horizon", lightMode: !dk, cellSize: 16, density: 0.8, glyphOpacity: 0.26, gradientOpacity: 0.32, glow: 0.06, grain: 0.06, mouseInteraction: false, clickEffect: "none"}); } catch {} }
@@ -6263,11 +6919,31 @@ const setTabs = () => [
   ...(S.status.accounts === false ? [] : [["profile", "Profile", "user", "Your name, email and how you sign in"],
                                           ["security", "Security", "lock", "Password and signing out"]]),
   ["apps", "Connected apps", "plug", "Where your clips get posted"],
-  ["appearance", "Appearance", "sun", "Light or dark theme"],
+  ["appearance", "Appearance", "sun", "Lucent, light or dark theme"],
   ...(S.status.user?.is_admin ? [["speech", "Speech models", "chat", "The languages Cut it by Ai With Atif can hear"],
                                  ["storage", "Storage", "folder", "Where videos and clips are kept"],
                                  ["updates", "Updates", "up", "Get new versions"]] : []),
   ...(S.status.user?.is_admin && S.status.accounts === false ? [["app", "App", "plug", "Open Cut it by Ai With Atif from an icon"]] : [])];
+function driveCard(d) {       // Google Drive storage: clipped videos, daily data and the Excel report
+  if (!d) return `<section class="set-sec"><h2>Google Drive</h2><p class="help">Google Drive storage is not available just now.</p></section>`;
+  const q = new URLSearchParams(location.search);
+  const msg = q.get("drive_error") ? `<div class="note" style="margin:0 0 12px">${ic("warn")}<span>${esc(q.get("drive_error"))}</span></div>`
+    : q.get("drive_connected") ? `<div class="note" style="margin:0 0 12px">${ic("check")}<span>Google Drive is connected. PeakCut will save clips and the daily report by itself.</span></div>` : "";
+  if (!d.connected) return `<section class="set-sec"><h2>Google Drive</h2>${msg}<p class="help">Save every finished clip, its cover image and its caption file, and a daily Excel report to your own Google Drive. Each date gets its own folder: <b>PeakCut / YYYY-MM-DD</b>, with a clips folder (video, cover .jpg, caption .txt, subtitles .srt when known), daily-data.json and report.xlsx. The first sync saves today and the last ${d.recent_days || 3} days only, never old clips. If a local clip file is missing when a post goes out, PeakCut downloads it from Drive first.</p>
+    ${d.ready ? `<a class="btn primary" href="/oauth/drive/start">${ic("plug")}Connect Google Drive</a>`
+      : `<p class="sub">Set up Google sign-in first: Settings, Connected apps, YouTube, Set up. Google Drive uses the same Google app. Add <code>${esc(d.redirect)}</code> as a redirect address in Google Cloud, and turn on the Google Drive API.</p>`}
+    <p class="help" style="margin-top:10px">PeakCut asks for the drive.file permission only: it can see only the files it made itself.</p></section>`;
+  const last = d.last_sync_text ? new Date(d.last_sync_text).toLocaleString([], {month:"short", day:"numeric", hour:"2-digit", minute:"2-digit"}) : "not yet";
+  return `<section class="set-sec"><h2>Google Drive</h2>${msg}
+    <p class="help">Clips with their cover images and caption files, and daily reports go to your Google Drive in <b>${esc(d.folder)}</b>. The first sync saves today and the last ${d.recent_days || 3} days only. Videos are still made on this computer.</p>
+    <dl class="kv"><div><dt>Connected</dt><dd>${esc(d.email || d.name || "Google account")} <span class="pill ok">${ic("check")}Connected</span></dd></div>
+      <div><dt>Last sync</dt><dd>${esc(last)}</dd></div>
+      <div><dt>Saved files</dt><dd>${d.uploaded} in total${d.uploaded_today ? ` · ${d.uploaded_today} today` : ""}</dd></div>
+      <div><dt>Saved with each clip</dt><dd>Video, cover image, caption file, subtitles when known</dd></div>
+      <div><dt>Save by itself</dt><dd>${d.auto ? "On" : "Off"} <button class="btn sm ghost" data-act="driveauto" data-v="${d.auto ? "0" : "1"}">${d.auto ? "Turn off" : "Turn on"}</button></dd></div></dl>
+    ${d.last_error ? `<div class="note" style="margin:12px 0 0">${ic("warn")}<span>The last sync had a problem: ${esc(d.last_error)}</span></div>` : ""}
+    <div class="row" style="margin-top:14px"><button class="btn primary" data-act="drivesync">${ic("up")}Sync now</button><button class="btn ghost" data-act="drivedisconnect">Disconnect</button></div></section>`;
+}
 async function drawSettings() {
   const box = $("#sform"); if (!box) return;
   const tab = S.stab || setTabs()[0][0], me = S.status.user;
@@ -6326,6 +7002,7 @@ async function drawSettings() {
     }
     if (tab === "storage") {
       const s = S.stor = await api("/api/storage");
+      const dr = await api("/api/drive").catch(() => null);
       const usedPct = s.total_gb ? Math.min(100, Math.max(1, 100 * (s.total_gb - s.free_gb) / s.total_gb)) : 0;
       const gb = n => `${Number(n).toLocaleString(undefined, {maximumFractionDigits: 1})} GB`;
       body.innerHTML = `<section class="set-sec"><h2>Storage</h2><p class="help">Everything Cut it by Ai With Atif keeps is in one folder: your videos, clips, recordings, creators and settings. You can open it, back it up, or move it to a drive with more room.</p>
@@ -6340,14 +7017,17 @@ async function drawSettings() {
                 <label class="ck"><input type="checkbox" id="stor_move" checked>Move everything that is in the current folder there too</label>
                 <p class="sub">The change happens the next time Cut it by Ai With Atif starts, so nothing is moved while a video is being made.</p>
                 <div class="row"><button class="btn primary" data-act="storsave">Use this folder</button><button class="btn ghost" data-act="storchange">Cancel</button></div></div>`
-            : `<div class="row" style="margin-top:16px"><button class="btn" data-act="storchange">Change folder</button></div>`}</section>`;
+            : `<div class="row" style="margin-top:16px"><button class="btn" data-act="storchange">Change folder</button></div>`}</section>${driveCard(dr)}`;
     }
 
     if (tab === "appearance") {
       const curPref = ThemeManager.getPreference(), resTheme = ThemeManager.getResolvedTheme();
       body.innerHTML = `<section class="set-sec"><h2>Appearance &amp; Theme</h2>
-        <p class="help">Choose between Light mode, Dark mode, or match your computer's theme automatically.</p>
+        <p class="help">Lucent is the green-glass workspace. You can still pick Dark, Light or match your computer.</p>
         <div class="theme-grid">
+          <button type="button" class="theme-card ${curPref === "lucent" ? "active" : ""}" data-act="settheme" data-pref="lucent">
+            <div class="theme-preview lucent-theme-preview"><div class="preview-badge">${ic("bolt")}</div><div class="preview-mock"><div class="mock-nav"></div><div class="mock-card"></div></div></div>
+            <div class="theme-meta"><div class="theme-title-row"><b>Lucent Theme</b><span class="theme-tag">Green Glass</span></div><p>Deep green-black workspace with frosted glass panels and mint controls, inspired by Lucent.</p></div></button>
           <button type="button" class="theme-card ${curPref === "system" ? "active" : ""}" data-act="settheme" data-pref="system">
             <div class="theme-preview theme-split-preview"><div class="split-side dark-half"></div><div class="split-side light-half"></div><div class="preview-center-icon">${ic("laptop")}</div></div>
             <div class="theme-meta"><div class="theme-title-row"><b>System Preference</b><span class="theme-tag">Auto</span></div><p>Follows your device (${resTheme === "dark" ? "Dark" : "Light"} right now).</p></div></button>
@@ -6569,6 +7249,727 @@ function postText() {   // the post text as it is in the clip editor right now
 }
 $("#clipdlg").addEventListener("close", () => { $("#clipdlg").innerHTML = ""; D.jid = null; });
 $("#clipdlg").addEventListener("click", e => { if (e.target === e.currentTarget) e.currentTarget.close(); });
+
+/* ============================================================ agent control center (Phase 8)
+   One page for what agents did and what waits for the owner: approval requests with Approve and Reject, the
+   posting results (only what the platforms reported), agent tokens with the tools an agent may use, and the
+   log of agent calls. Owner routes only: an agent token cannot reach any of them. */
+const AG_TABS = [["overview", "Overview", "home"], ["campaigns", "Campaigns", "money"], ["brandkit", "Brand kit", "sliders"], ["loop", "Automation", "bolt"], ["approvals", "Approvals", "check"], ["publishing", "Publishing", "send"], ["analytics", "Monitor", "chart"], ["activity", "Activity", "clock"], ["agents", "API & agents", "robot"]];
+function agState() { return S.ag ||= {tab: "overview", state: "", days: 14, overview: null, campList: null, campErr: "", campChecked: "", campCheckedOk: null, campCheckErr: "", campSource: "", campIntel: null, campIntelErr: "", sourceIntel: null, sourceIntelErr: "", branding: null, brandingErr: "", brandCheck: null, brandScope: "default", brandKey: "", kits: null, kitCaps: null, kitCamps: [], kitTemplates: [], kitEdit: "", kitErr: "", approvals: null, analytics: null, pubIntel: null, pubIntelErr: "", learning: null, learningErr: "", revenue: null, revenueErr: "", ops: null, opsErr: "", tokens: null, permissions: [], catalogue: [], runs: null, loop: null, loopHide: false, newToken: "", campSel: "", at: 0, err: ""}; }
+const agAccName = id => (S.accounts || []).find(a => a.id === id)?.name || id;
+async function loadAgents(quiet) {
+  const g = agState(), tab = g.tab;
+  if (!quiet) drawAgents();
+  try {
+    if (tab === "overview") g.overview = await api("/api/agent-overview");
+    else if (tab === "campaigns") {
+      const bq = "/api/branding?scope=" + encodeURIComponent(g.brandScope || "default") + "&key=" + encodeURIComponent(g.brandKey || "");
+      const [o, c, ci, si, mc, br, bc] = await Promise.all([api("/api/agent-overview"),
+        api("/api/campaigns").catch(e => ({campaigns: [], __err: e.message})),
+        api("/api/campaigns/intelligence?top=5").catch(e => ({__err: e.message})),
+        api("/api/sources/discover?limit=5").catch(e => ({__err: e.message})),
+        api("/api/my-campaigns").catch(() => null),
+        api(bq).catch(e => ({__err: e.message})),
+        api("/api/branding/check").catch(() => null)]);
+      g.overview = o; g.campList = c.campaigns || []; g.campErr = c.__err || ""; g.campSource = c.source || "";
+      g.campChecked = c.last_checked || ""; g.campCheckedOk = c.checked_ok; g.campCheckErr = c.check_error || "";
+      g.campIntel = ci && !ci.__err ? ci : null; g.campIntelErr = ci?.__err || "";
+      g.sourceIntel = si && !si.__err ? si : null; g.sourceIntelErr = si?.__err || "";
+      g.branding = br && !br.__err ? br : null; g.brandingErr = br?.__err || ""; g.brandCheck = bc || null;
+      if (mc) S.mc = {list: mc.campaigns, usage: mc.usage || {}, at: Date.now()};
+    }
+    else if (tab === "brandkit") {
+      const [k, mc, c, tp] = await Promise.all([api("/api/brand-kits"),
+        api("/api/my-campaigns").catch(e => ({__err: e.message})),
+        api("/api/campaigns").catch(() => ({campaigns: []})),
+        api("/api/templates").catch(() => [])]);
+      g.kits = k.kits || []; g.kitCaps = k.capabilities || null; g.kitErr = k.__err || "";
+      g.kitTemplates = Array.isArray(tp) ? tp : [];
+      const mine = mc && !mc.__err ? (mc.campaigns || []) : [];
+      g.kitCamps = mine;
+      if (mc && !mc.__err) S.mc = {list: mine, usage: mc.usage || {}, at: Date.now()};
+      g.campList = (c && c.campaigns) || [];
+      if (mc && mc.__err) g.kitErr = mc.__err;
+    }
+    else if (tab === "approvals") g.approvals = (await api("/api/approvals")).approvals;
+    else if (tab === "analytics") {
+      const [an, rv, op] = await Promise.all([api("/api/analytics?days=" + g.days),
+        api("/api/revenue").catch(e => ({__err: e.message})),
+        api("/api/operations").catch(e => ({__err: e.message}))]);
+      g.analytics = an; g.revenue = rv && !rv.__err ? rv : null; g.revenueErr = rv?.__err || "";
+      g.ops = op && !op.__err ? op : null; g.opsErr = op?.__err || "";
+    }
+    else if (tab === "publishing") {
+      const [o, pi, le] = await Promise.all([api("/api/agent-overview"),
+        api("/api/publishing/intelligence?days=90").catch(e => ({__err: e.message})),
+        api("/api/learning?days=90").catch(e => ({__err: e.message}))]);
+      g.overview = o; g.pubIntel = pi && !pi.__err ? pi : null; g.pubIntelErr = pi?.__err || "";
+      g.learning = le && !le.__err ? le : null; g.learningErr = le?.__err || "";
+    }
+    else if (tab === "agents") {
+      const r = await api("/api/agents/tokens");
+      g.tokens = r.tokens; g.permissions = r.permissions || []; g.catalogue = r.catalogue || [];
+    }
+    else if (tab === "activity") g.runs = (await api("/api/agents/runs")).runs;
+    else if (tab === "loop") { g.loop = await api("/api/agent-loop"); try { await loadMyCamps(); } catch {} }
+    g.at = Date.now();
+    g.err = "";
+  } catch (e) { g.err = e.message; }
+  if (S.view === "agents" && g.tab === tab) drawAgents();
+}
+function apBarChart(daily) {
+  const W = 720, H = 210, pl = 36, pb = 26, pt = 12, n = Math.max(1, daily.length), ch = H - pt - pb;
+  const peak = Math.max(1, ...daily.map(d => d.views || 0));
+  const step = Math.max(1, Math.ceil(peak / 4)), top = step * 4, cw = (W - pl) / n, bw = Math.min(20, Math.max(2, cw - 8));
+  const y = v => pt + ch * (1 - v / top);
+  let g = "";
+  for (let i = 0; i <= 4; i++) g += `<line class="gl" x1="${pl}" x2="${W}" y1="${y(i * step)}" y2="${y(i * step)}"/><text x="${pl - 8}" y="${y(i * step) + 4}" text-anchor="end">${fmtK(i * step)}</text>`;
+  daily.forEach((d, i) => {
+    const cx = pl + i * cw + cw / 2, lab = new Date(d.day + "T12:00").toLocaleDateString([], {day:"numeric", month:"short"});
+    g += `<g><title>${lab}: ${d.posted || 0} posted, ${(d.views || 0).toLocaleString()} reported views</title>
+      <rect class="b1" x="${cx - bw / 2}" y="${y(d.views || 0)}" width="${bw}" height="${Math.max(0, ch * (d.views || 0) / top)}" rx="3"/>
+      <rect x="${pl + i * cw}" y="${pt}" width="${cw}" height="${ch}" fill="transparent"/></g>`;
+    if (i % 2 === (n - 1) % 2) g += `<text x="${cx}" y="${H - 8}" text-anchor="middle">${i === n - 1 ? "Today" : lab}</text>`;
+  });
+  const none = daily.every(d => !d.views && !d.posted) ? `<text class="none" x="${(W + pl) / 2}" y="${pt + ch / 2}" text-anchor="middle">No posts in this period yet</text>` : "";
+  return `<svg class="ap-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Reported views per day">${g}${none}</svg>`;
+}
+function agOverview(g) {
+  if (!g.overview) return `<div class="card"><p class="help">Loading…</p></div>`;
+  const o = g.overview, c = o.campaigns || {}, ct = o.content || {}, ap = o.approvals || {}, pub = o.publishing || {}, mon = o.monitor || {}, svc = o.services || {}, dr = svc.drive || {};
+  const lw = t => t ? new Date(t).toLocaleString([], {month:"short", day:"numeric", hour:"2-digit", minute:"2-digit"}) : "not yet";
+  const step = (n, icon, title, big, sub, cls, attrs) => `<button type="button" class="ap-step ${cls || ""}" ${attrs}>
+      <span class="ap-n">STEP ${n}</span><span class="ap-ic">${ic(icon)}</span>
+      <b>${big}</b><strong>${esc(title)}</strong><small>${esc(sub)}</small>
+      <span class="ap-go">Open ${ic("arrowr")}</span></button>`;
+  const campSub = c.last_checked_text ? `Last checked ${lw(c.last_checked_text)}` : "Not checked yet";
+  const pipe = `<div class="ap-pipe">
+    ${step(1, "money", "Find campaigns", (c.found || 0).toLocaleString(), `${c.followed || 0} followed · ${campSub}`, c.error ? "bad" : (c.ok ? "ok" : "warn"), 'data-act="go" data-v="campaigns"')}
+    ${step(2, "scissors", "Make content", (ct.clips_today || 0).toLocaleString(), `${ct.videos_making || 0} video${ct.videos_making === 1 ? "" : "s"} working · ${ct.creators || 0} streamer${ct.creators === 1 ? "" : "s"}`, ct.runs_active ? "ok" : "", 'data-act="agtab" data-t="loop"')}
+    ${step(3, "check", "Approve clips", (ap.waiting || 0).toLocaleString(), `${ap.approved_today || 0} approved today`, ap.waiting ? "warn" : "ok", 'data-act="agtab" data-t="approvals"')}
+    ${step(4, "send", "Publish posts", (pub.waiting || 0).toLocaleString(), `${pub.posted_today || 0} posted today${pub.failed ? ` · ${pub.failed} failed` : ""}${pub.paused ? " · posting paused" : ""}`, pub.failed ? "bad" : (pub.waiting ? "warn" : "ok"), 'data-act="agtab" data-t="publishing"')}
+    ${step(5, "chart", "Monitor results", fmtK(mon.views_total || 0), `views from ${mon.posts_reported || 0} post${mon.posts_reported === 1 ? "" : "s"} · ${mon.posted || 0} posted`, mon.posted ? "ok" : "", 'data-act="agtab" data-t="analytics"')}
+  </div>`;
+  const svcRow = (icon, title, pills, lines, act) => `<div class="ap-svc"><span class="ap-sic">${ic(icon)}</span><div class="ap-sbody"><div class="ap-shead"><b>${esc(title)}</b>${pills || ""}</div>${(lines || []).filter(Boolean).map(x => `<small>${esc(x)}</small>`).join("")}</div>${act ? `<div class="ap-sact">${act}</div>` : ""}</div>`;
+  const driveOk = !!dr.connected;
+  const campPill = c.error ? '<span class="pill bad">Check failed</span>' : (c.enabled === false ? '<span class="pill">Paused</span>' : '<span class="pill ok">Background on</span>');
+  const pubPill = pub.paused ? '<span class="pill warn">Paused</span>' : '<span class="pill ok">Posting on</span>';
+  const drvPill = driveOk ? (dr.auto === false ? '<span class="pill warn">Auto off</span>' : '<span class="pill ok">Connected</span>') : '<span class="pill">Not connected</span>';
+  const aiPill = svc.ai_ready ? '<span class="pill ok">Ready</span>' : '<span class="pill bad">Needs a key</span>';
+  const accPill = (svc.accounts || 0) ? `<span class="pill ok">${svc.accounts} linked</span>` : '<span class="pill warn">None linked</span>';
+  const services = `<div class="card"><div class="card-head"><div><h2>Background services</h2><p class="sub">What runs by itself while Cut it by Ai With Atif is open.</p></div></div>
+    ${svcRow("money", "Campaign discovery", campPill, [
+      c.last_checked_text ? `Last check: ${lw(c.last_checked_text)}` : "No check yet.",
+      `${c.found || 0} campaigns listed · checks every ${Math.max(1, Math.round((c.every || 1800) / 60))} min`,
+      c.error ? `Last problem: ${c.error}` : ""],
+      `<button class="btn sm" data-act="agcheckcamp">${ic("up")}Check now</button>`)}
+    ${svcRow("send", "Posting queue", pubPill, [
+      `${pub.waiting || 0} waiting · ${pub.posted_today || 0} posted today · ${pub.posted_total || 0} in all`,
+      pub.failed ? `${pub.failed} failed post${pub.failed === 1 ? "" : "s"} need a look.` : ""],
+      `<button class="btn sm" data-act="agtab" data-t="publishing">Open queue</button>`)}
+    ${svcRow("chart", "Views monitor", `<span class="pill ok">Every ${svc.analytics_every_min || 30} min</span>`, [
+      `${(mon.views_total || 0).toLocaleString()} reported views from ${mon.posts_reported || 0} post${mon.posts_reported === 1 ? "" : "s"}`,
+      "Only counts the platforms reported; nothing is guessed."],
+      `<button class="btn sm" data-act="agviews">${ic("up")}Check views</button>`)}
+    ${svcRow("folder", "Google Drive", drvPill, [
+      driveOk ? `Last sync: ${dr.last_sync_text ? lw(dr.last_sync_text) : "not yet"} · ${dr.uploaded || 0} files` : "Clips, cover images, captions and the daily Excel report go to your Drive.",
+      driveOk ? "The first sync saves today and the last few days only." : "",
+      dr.last_error ? `Last problem: ${dr.last_error}` : ""],
+      driveOk ? `<button class="btn sm" data-act="agdrivesync">${ic("up")}Sync now</button>` : (dr.ready ? `<a class="btn sm primary" href="/oauth/drive/start">${ic("plug")}Connect</a>` : `<button class="btn sm" data-act="go" data-v="settings" data-t="apps">Set up Google</button>`))}
+    ${svcRow("robot", "AI and accounts", aiPill + " " + accPill, [
+      svc.ai_ready ? "The AI can read videos and write clip text." : "Add a working AI key in Settings or on the AI page.",
+      svc.accounts ? "Posts go out through your connected accounts." : "Connect a social account to post clips."],
+      `<button class="btn sm" data-act="go" data-v="usage">AI</button><button class="btn sm" data-act="go" data-v="settings" data-t="apps">Accounts</button>`)}
+  </div>`;
+  const att = [];
+  if (!svc.ai_ready) att.push(["bad", "Add a working AI key so the agent can find and make clips.", `<button class="btn sm" data-act="go" data-v="usage">Open AI</button>`]);
+  if ((ap.waiting || 0) > 0) att.push(["warn", `${ap.waiting} clip${ap.waiting === 1 ? "" : "s"} wait for your approval before posting.`, `<button class="btn sm" data-act="agtab" data-t="approvals">Review clips</button>`]);
+  if ((pub.failed || 0) > 0) att.push(["bad", `${pub.failed} post${pub.failed === 1 ? "" : "s"} failed. Read the reason and try again.`, `<button class="btn sm" data-act="agtab" data-t="publishing">Open queue</button>`]);
+  if (pub.paused) att.push(["warn", "Posting is paused. Scheduled posts will wait.", `<button class="btn sm" data-act="go" data-v="schedule">Open schedule</button>`]);
+  if (c.error) att.push(["bad", `The last campaign check failed: ${c.error}`, `<button class="btn sm" data-act="agcheckcamp">Check again</button>`]);
+  if (!svc.accounts) att.push(["warn", "Connect a social account so approved clips can go out.", `<button class="btn sm" data-act="go" data-v="settings" data-t="apps">Connected apps</button>`]);
+  if (!driveOk) att.push(["warn", "Connect Google Drive to keep clips, covers, captions and the daily Excel report.", dr.ready ? `<a class="btn sm" href="/oauth/drive/start">Connect Drive</a>` : `<button class="btn sm" data-act="go" data-v="settings" data-t="apps">Set up Google</button>`]);
+  const gates = (o.runs || []).filter(r => r.gate === "start");
+  if (gates.length) att.push(["warn", `${gates.length} agent run${gates.length === 1 ? "" : "s"} wait for you to approve the start.`, `<button class="btn sm" data-act="agtab" data-t="loop">Open runs</button>`]);
+  const pausedRuns = (o.runs || []).filter(r => r.state === "paused");
+  if (pausedRuns.length) att.push(["warn", `${pausedRuns.length} agent run${pausedRuns.length === 1 ? "" : "s"} paused. Resume it to continue.`, `<button class="btn sm" data-act="agtab" data-t="loop">Open runs</button>`]);
+  const attHtml = att.length ? att.map(([cls, text, btn]) => `<div class="ap-att ${cls}">${ic(cls === "bad" ? "warn" : "bolt")}<span>${esc(text)}</span>${btn}</div>`).join("")
+    : `<div class="ap-att ok">${ic("check")}<span>Nothing needs you. Background checks keep running while Cut it by Ai With Atif is open.</span></div>`;
+  const runList = (o.runs || []).length ? `<div class="ap-list">${o.runs.map(r => `<div class="ap-run">
+      <div class="ap-rbody"><b>${esc(r.goal || ("Run " + String(r.id || "").slice(0, 6)))}</b>
+        <small>${esc(r.account_name || "Account")}${r.platform_label ? " · " + esc(r.platform_label) : ""} · ${esc(when(r.updated_at || r.created_at))}${r.reason ? " · " + esc(r.reason) : ""}</small></div>
+      <span class="pill ${r.state === "running" ? "ok" : (r.state === "waiting" || r.state === "paused") ? "warn" : r.state === "failed" ? "bad" : ""}">${esc(r.state)}</span>
+      <span class="pill">${esc(r.stage_title || r.stage || "")}</span>
+      ${r.gate === "start" ? `<button class="btn sm primary" data-act="loopStartOk" data-id="${esc(r.id)}">${ic("play_f")}Approve start</button>` : ""}</div>`).join("")}</div>`
+    : `<p class="help">No agent runs yet. Start a run to make clips for a video you give, or from your ready clips.</p>`;
+  return `<div class="card ap-hero"><div class="ap-hero-top"><div>
+      <span class="ap-eyebrow">${ic("robot")}Autopilot</span>
+      <h2>The agent that finds campaigns, makes clips, gets approval, posts and watches the views.</h2>
+      <p class="sub">Background checks run while Cut it by Ai With Atif is open. Videos always wait for your start, and a clip goes out only after it is approved.</p></div>
+      <div class="ap-actions"><button class="btn primary" data-act="agstart">${ic("bolt")}Start a run</button><button class="btn" data-act="agrefresh">Refresh</button></div></div>
+    ${pipe}</div>
+    <div class="ap-grid"><div class="card"><div class="card-head"><div><h2>Needs your attention</h2><p class="sub">The agent stops here and tells you; it does not guess.</p></div></div>${attHtml}</div>
+      <div class="card"><div class="card-head"><div><h2>Recent runs</h2><p class="sub">Each run saves its steps and picks up where it stopped.</p></div><button class="btn sm" data-act="agtab" data-t="loop">All runs ${ic("arrowr")}</button></div>${runList}</div></div>
+    ${services}`;
+}
+function agBranding(g) {
+  const b = g.branding, p = b?.profile || {}, s = b?.suggestions || {}, err = g.brandingErr || "";
+  const cur = (g.brandScope || "default") + "|" + (g.brandKey || "");
+  const opts = [["default|", "Default (all accounts)"]];
+  ((S.mc && S.mc.list) || []).forEach(e => opts.push(["campaign|" + e.key, "Campaign: " + e.name]));
+  (S.creators || []).forEach(c => opts.push(["creator|" + c.id, "Streamer: " + c.name]));
+  (S.accounts || []).forEach(x => opts.push(["account|" + x.id, "Account: " + (x.label || x.platform) + " · " + x.name]));
+  const pills = list => (list || []).length ? list.map(x => `<span class="pill">${esc(x)}</span>`).join(" ") : `<span class="help">None yet</span>`;
+  const swatch = hex => /^#[0-9A-F]{6}$/i.test(hex || "") ? `<span style="display:inline-block;width:11px;height:11px;border-radius:50%;background:${esc(hex)};vertical-align:-1px;margin-right:4px"></span>` : "";
+  const styles = [`<option value="">Use the streamer or account style</option>`].concat((b?.styles || []).map(t => `<option value="${esc(t.id)}"${p.template === t.id ? " selected" : ""}>${esc(t.name)}${t.builtin ? "" : " (mine)"}</option>`)).join("");
+  const check = g.brandCheck || {}, cclips = check.clips || [];
+  const checkHtml = cclips.length ? `<div class="ap-list">${cclips.map(c => `<div class="ap-run"><div class="ap-rbody"><b>${esc(c.title || c.clip_id || "Clip")}</b>
+      ${c.issues?.length ? c.issues.map(x => `<small>${esc(x)}</small>`).join("") + `<small>Do: ${esc(c.fix || "")}</small>` : `<small>Matches your saved branding profile.</small>`}</div>
+      <span class="pill ${c.matched ? "ok" : "warn"}">${c.matched ? "matches" : "check"}</span></div>`).join("")}</div>`
+    : `<p class="help">${esc(check.note || (check.video && !check.active ? "No branding profile is saved for the newest video yet." : "No clips to check yet."))}</p>`;
+  const savedLine = p.saved ? (p.ready ? `<span class="pill ok">Profile complete</span>` : `<span class="pill warn">${(p.missing || []).length} missing</span>`) : `<span class="pill">Not saved</span>`;
+  return `<div class="card"><div class="card-head"><div><span class="ap-eyebrow">${ic("sliders")}Branding and production</span>
+      <h2>One look and voice for each account</h2><p class="sub">Saved branding profiles, text ideas and a check of your newest video's clips. PeakCut does not create accounts, reserve handles or change your social profiles.</p></div>
+      <button class="btn sm" data-act="agrefresh">Refresh</button></div>
+      ${err ? `<p class="err">${esc(err)}</p>` : ""}
+      ${b ? `<div class="ap-list">
+        <div class="ap-run"><div class="ap-rbody"><b>${esc(p.label || "Default")}</b>
+          <small>${esc(p.display_name || "No display name yet")}${p.handle ? " · " + esc(p.handle) : ""}${p.template_name ? " · style " + esc(p.template_name) : ""}</small>
+          ${p.saved && p.missing?.length ? `<small>Missing: ${esc(p.missing.join(", "))}</small>` : ""}
+          <small>${esc(s.based_on?.campaign || s.based_on?.creator ? "Ideas based on " + [s.based_on.campaign, s.based_on.creator].filter(Boolean).join(" and ") : "General text ideas")}</small></div>
+          ${savedLine}<select data-agbrandscope aria-label="Branding profile">${opts.map(([v, l]) => `<option value="${esc(v)}"${v === cur ? " selected" : ""}>${esc(l)}</option>`).join("")}</select></div>
+        <div class="ap-run"><div class="ap-rbody"><b>Text ideas</b>
+          <small>Names: ${pills(s.names)}</small><small>Handles: ${pills(s.handles)}</small>
+          ${(s.bios || []).map(x => `<small>Bio: ${esc(x)}</small>`).join("")}
+          <small>Style: ${esc(s.template?.name || "")} · ${swatch(s.colors?.primary)}${esc(s.colors?.primary || "")} ${swatch(s.colors?.accent)}${esc(s.colors?.accent || "")}${s.colors?.from_profile ? "" : " (suggested)"}</small>
+          <small>Hashtags: ${pills(s.hashtags)}</small>
+          ${(s.assets || []).map(x => `<small>${esc(x.name)}: ${esc(x.idea)}</small>`).join("")}
+          <small>Checklist: ${(s.checklist || []).map(x => `${x.done ? "done" : "missing"} ${esc(x.item)}`).join(" · ")}</small></div></div>
+        ${b.profiles?.length > 1 ? `<div class="ap-run"><div class="ap-rbody"><b>Saved profiles</b><small>${b.profiles.map(x => esc(x.label) + (x.ready ? "" : " (missing " + esc((x.missing || []).join(", ")) + ")")).join(" | ")}</small></div></div>` : ""}
+      </div>
+      <div class="ap-list" style="margin-top:10px"><div class="ap-run"><div class="ap-rbody"><b>Edit this profile</b>
+        <small>Empty a field to clear it. Saving replaces the profile for this target.</small></div></div>
+        <div class="row" style="flex-wrap:wrap;gap:8px">
+          <input id="br_name" maxlength="60" placeholder="Display name" value="${esc(p.display_name || "")}" aria-label="Display name">
+          <input id="br_handle" maxlength="40" placeholder="@handle" value="${esc(p.handle || "")}" aria-label="Handle">
+          <input id="br_bio" maxlength="200" placeholder="Bio" value="${esc(p.bio || "")}" aria-label="Bio">
+          <input id="br_primary" maxlength="7" placeholder="#FF8B33 caption colour" value="${esc(p.primary_color || "")}" aria-label="Caption colour">
+          <input id="br_accent" maxlength="7" placeholder="#2A1A12 highlight colour" value="${esc(p.accent_color || "")}" aria-label="Highlight colour">
+          <select id="br_template" aria-label="Style">${styles}</select>
+          <input id="br_tags" maxlength="160" placeholder="#yourbrand #clips" value="${esc((p.hashtags || []).join(" "))}" aria-label="Brand hashtags">
+          <input id="br_link" maxlength="200" placeholder="https://link" value="${esc(p.link || "")}" aria-label="Link">
+        </div>
+        <div class="row" style="gap:8px"><button class="btn sm primary" data-act="agbrandsave">${ic("check")}Save branding profile</button>
+          ${p.saved ? `<button class="btn sm" data-act="agbrandclear">${ic("x")}Clear profile</button>` : ""}</div>
+      </div>
+      <p class="ap-note">${esc(b.limits || "")}</p>
+      <div class="ap-list" style="margin-top:10px"><div class="ap-run"><div class="ap-rbody"><b>Newest video check</b>
+        <small>${esc(check.video ? (check.video.title || check.video.id) + (check.active ? " · " + check.matched + " match, " + check.need_a_look + " need a look" : "") : "No video yet.")}</small></div>
+        ${check.video && check.active ? `<span class="pill ${check.need_a_look ? "warn" : "ok"}">${check.need_a_look ? "needs a look" : "matches"}</span>` : ""}</div>${checkHtml}</div>` : (!err ? `<p class="help">Loading branding…</p>` : "")}</div>`;
+}
+function agBrandKit(g) {
+  const camps = g.kitCamps || [], accounts = S.accounts || [], kits = g.kits || [];
+  const tmpls = g.kitTemplates || [];
+  const statusCls = k => k === "failed" || k === "rejected" ? "bad" : ["needs_review", "draft", "manual_setup_required"].includes(k) ? "warn" : "ok";
+  const campOpts = camps.map(c => `<option value="${esc(c.key)}"${g.kitCamp === c.key ? " selected" : ""}>${esc(c.name || c.key)}${c.ready === false ? " (needs setup)" : ""}</option>`).join("");
+  const accOpts = accounts.map(x => `<option value="${esc(x.id)}">${esc(x.label || x.platform)} · ${esc(x.name || x.id)}</option>`).join("");
+  const tplOpts = (cur = "") => `<option value="">Use the template suggested by the kit</option>` + tmpls.map(t => `<option value="${esc(t.id)}"${t.id === cur ? " selected" : ""}>${esc(t.name || t.id)}</option>`).join("");
+  const form = campOpts ? `<div class="ap-list"><div class="ag-form">
+      <label class="f">Campaign<select id="kit_camp">${campOpts}</select></label>
+      <label class="f">Account (optional)<select id="kit_acc"><option value="">No account</option>${accOpts}</select></label>
+      <label class="f">Platform sent for the rules check (optional)<input id="kit_platform" maxlength="30" placeholder="youtube, instagram or tiktok" autocomplete="off"></label>
+      <label class="f">Owner display name (optional)<input id="kit_name" maxlength="60" placeholder="Your brand name" autocomplete="off"></label>
+      <label class="f">Handle idea (optional)<input id="kit_handle" maxlength="40" placeholder="@myclips" autocomplete="off"></label>
+      <label class="f">Bio (optional)<input id="kit_bio" maxlength="200" placeholder="Short clips of the best moments." autocomplete="off"></label>
+      <label class="f">CTA (optional)<input id="kit_cta" maxlength="120" placeholder="Follow for more" autocomplete="off"></label>
+      <div class="row"><label class="f">Primary colour<input id="kit_primary" maxlength="7" placeholder="#112233" autocomplete="off"></label>
+        <label class="f">Accent colour<input id="kit_accent" maxlength="7" placeholder="#FFAA00" autocomplete="off"></label></div>
+      <div class="row"><label class="f">Watermark text (optional)<input id="kit_wm" maxlength="60" placeholder="@BigCamp" autocomplete="off"></label>
+        <label class="f">Hashtags (optional)<input id="kit_tags" maxlength="160" placeholder="#yourbrand #clips" autocomplete="off"></label></div>
+      <div class="row"><label class="f">Captions (optional)<select id="kit_caps"><option value="">Use the guide or campaign rule</option><option value="true">On</option><option value="false">Off</option></select></label>
+        <label class="f">Template (optional)<select id="kit_tpl">${tplOpts("")}</select></label>
+        <label class="f">Layout (optional)<input id="kit_layout" maxlength="30" placeholder="blur, crop or split" autocomplete="off"></label></div>
+      <label class="f">Brand guide (optional, one key: value per line)<textarea id="kit_guide" rows="4" maxlength="4000" placeholder="Brand name: My clips&#10;Handle: @myclips&#10;Bio: Daily short clips.&#10;Primary color: #112233"></textarea></label>
+      <div class="row" style="align-items:center;gap:10px"><button class="btn primary" data-act="agkitcreate">${ic("plus")}Create brand kit</button>
+        <small class="help">Rules come from the campaign. A clash is shown for you to decide, never changed quietly.</small></div>
+    </div></div>` : `<p class="help">Save a campaign in My campaigns first, then make its brand kit here.</p>`;
+  const fieldVal = (k, name) => {
+    const v = k.fields?.[name]?.value;
+    if (v == null) return "";
+    if (Array.isArray(v)) return v.join(" ");
+    if (typeof v === "object") return JSON.stringify(v);
+    return String(v);
+  };
+  const assetsHtml = k => {
+    const a = k.assets || {}, items = [];
+    for (const [key, label] of [["avatar_preview", "Avatar"], ["logo_preview", "Logo"], ["cover_preview", "Cover"]]) {
+      const item = a[key] || {}, png = item.files?.png, svg = item.files?.svg;
+      if (png) {
+        const style = key === "avatar_preview" ? "width:64px;height:64px;border-radius:50%;object-fit:cover" : key === "logo_preview" ? "height:42px;width:auto;max-width:170px;object-fit:contain" : "height:64px;width:auto;max-width:200px;object-fit:cover";
+        items.push(`<div><a href="/api/brand-kits/${encodeURIComponent(k.id)}/asset/${esc(png.name)}" target="_blank" rel="noopener"><img src="/api/brand-kits/${encodeURIComponent(k.id)}/asset/${esc(png.name)}" alt="${esc(label)} preview" style="${style};border:1px solid var(--line,#ddd)"></a><small class="help"> ${esc(label)}${svg ? ` · <a class="lnk" href="/api/brand-kits/${encodeURIComponent(k.id)}/asset/${esc(svg.name)}" target="_blank" rel="noopener">SVG</a>` : ""}</small></div>`);
+      } else if (item.status === "blocked") {
+        items.push(`<small class="err">${esc(label)}: blocked — ${esc(item.reason || a.reason || "third-party rights are not confirmed")}</small>`);
+      } else if (item.brief || item.text) {
+        items.push(`<small class="help">${esc(label)} brief: ${esc(item.brief || item.text)}</small>`);
+      }
+    }
+    return items.length ? `<div class="ag-meta"><b>Generated previews (from your own fields)</b></div><div style="display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end">${items.join("")}</div><small class="help">${esc(a.reason || "")}</small>` : "";
+  };
+  const checklistHtml = k => {
+    const rows = k.manual_checklist || [];
+    if (!rows.length) return "";
+    return `<details ${k.status === "manual_setup_required" ? "open" : ""}><summary class="help"><b>Manual profile checklist and platform evidence</b></summary>
+      <div class="scroll"><table><tr><th>Field</th><th>Value</th><th>API status</th><th>PeakCut status</th><th>Evidence</th></tr>
+      ${rows.map(r => `<tr><td>${esc(r.label)}</td><td>${esc(r.value || "")}</td><td><span class="pill ${r.status === "supported" ? "ok" : r.status === "not verified" ? "warn" : ""}">${esc(r.status)}</span></td><td><span class="pill">${esc(r.peakcut_status || "")}</span></td><td class="sub">${esc(r.evidence || "")}${r.url ? ` <a class="lnk" href="${esc(r.url)}" target="_blank" rel="noopener">docs</a>` : ""}</td></tr>`).join("")}</table></div></details>`;
+  };
+  const editForm = k => {
+    const f = k.fields || {};
+    const caps = (f.caption_style?.value?.show === false) ? "false" : "true";
+    return `<div class="ag-form" style="margin-top:8px">
+      <label class="f">Display name<input id="ke_name" maxlength="60" value="${esc(fieldVal(k, "display_name"))}"></label>
+      <label class="f">Handle idea<input id="ke_handle" maxlength="40" value="${esc(fieldVal(k, "handle"))}"></label>
+      <label class="f">Bio<input id="ke_bio" maxlength="200" value="${esc(fieldVal(k, "bio"))}"></label>
+      <label class="f">CTA<input id="ke_cta" maxlength="120" value="${esc(fieldVal(k, "cta"))}"></label>
+      <label class="f">Tone<input id="ke_tone" maxlength="120" value="${esc(fieldVal(k, "tone"))}"></label>
+      <div class="row"><label class="f">Primary colour<input id="ke_primary" maxlength="7" value="${esc(f.palette?.value?.primary || "")}"></label>
+        <label class="f">Accent colour<input id="ke_accent" maxlength="7" value="${esc(f.palette?.value?.accent || "")}"></label></div>
+      <label class="f">Watermark text<input id="ke_wm" maxlength="60" value="${esc(fieldVal(k, "watermark_text"))}"></label>
+      <label class="f">Hashtags<input id="ke_tags" maxlength="160" value="${esc(fieldVal(k, "hashtags"))}"></label>
+      <div class="row"><label class="f">Captions<select id="ke_caps"><option value="">Keep campaign rule</option><option value="true"${caps === "true" ? " selected" : ""}>On</option><option value="false"${caps === "false" ? " selected" : ""}>Off</option></select></label>
+        <label class="f">Template<select id="ke_tpl">${tplOpts(fieldVal(k, "template"))}</select></label>
+        <label class="f">Layout<input id="ke_layout" maxlength="30" value="${esc(fieldVal(k, "layout"))}"></label></div>
+      <div class="row" style="gap:8px"><button class="btn sm primary" data-act="agkiteditsave" data-id="${esc(k.id)}">${ic("check")}Save edited preview</button>
+        <button class="btn sm" data-act="agkitedit" data-id="${esc(k.id)}">Cancel</button></div>
+      <small class="help">Saving makes a new kit version in needs_review. Any old approval is cleared, and campaign conflicts are shown again.</small></div>`;
+  };
+  const profileUpdateHtml = k => {
+    const pu = k.profile_update;
+    if (!pu) return "";
+    const acct = pu.target_account || {};
+    const target = esc(acct.label || "YouTube") + (acct.name ? " · " + esc(acct.name) : "") + (acct.id ? ` (${esc(acct.id)})` : "");
+    const rows = (pu.fields || []).map(x => {
+      const label = x.label || x.field;
+      const canChk = x.status === "proposed" && !pu.blocked_code;
+      const chk = canChk ? `<input type="checkbox" class="pu-chk" data-id="${esc(k.id)}" data-field="${esc(x.field)}" aria-label="Approve ${esc(label)}" checked>` : "";
+      const st = x.status === "applied" ? "ok" : ["blocked", "failed"].includes(x.status) ? "bad" : x.status === "needs_manual_check" ? "warn" : "";
+      const source = [x.source_kit_field, x.source_provenance, x.campaign_rules_version ? `rules v${x.campaign_rules_version}` : ""].filter(Boolean).join(" · ");
+      const asset = x.asset && x.field === "banner" ? `<div><a href="/api/brand-kits/${encodeURIComponent(k.id)}/asset/${esc(x.asset.name)}" target="_blank" rel="noopener"><img src="/api/brand-kits/${encodeURIComponent(k.id)}/asset/${esc(x.asset.name)}" alt="YouTube banner preview" style="height:38px;width:auto;max-width:120px;object-fit:cover;border:1px solid var(--line,#ddd)"></a><small class="help"> ${esc(x.asset.width)}×${esc(x.asset.height)} ${esc(x.asset.mime)}</small></div>` : "";
+      const note = x.result_note || (x.reason && x.reason !== pu.blocked_reason ? x.reason : "");
+      return `<tr><td>${chk}</td><td><b>${esc(label)}</b>${asset}</td><td class="sub">${esc(String(x.current ?? ""))}</td><td>${esc(String(x.proposed ?? ""))}</td><td class="sub">${esc(source)}</td><td><span class="pill ${st}">${esc(x.status || "")}</span>${note ? `<br><small class="help">${esc(note)}</small>` : ""}</td></tr>`;
+    }).join("");
+    const oauth = pu.oauth || {}, steps = pu.reauth_steps || [];
+    const needUpdate = !oauth.update_ok, needBanner = !needUpdate && !oauth.banner_upload_ok;
+    const neededList = needUpdate ? (oauth.required_update_scopes || []) : needBanner ? (oauth.required_banner_upload_scopes || []) : [];
+    const hasProposed = (pu.fields || []).some(x => x.status === "proposed");
+    const canApply = hasProposed && !pu.blocked_code;
+    const last = pu.last_result;
+    const lead = pu.blocked_reason ? `<div class="err">${esc(pu.blocked_reason)}</div>` : hasProposed
+      ? `<div class="help">Preview is ready. Tick each field you approve. Only ticked fields are sent.</div>`
+      : last ? "" : `<div class="help">No field in this preview is ready for approval. Run the preview again.</div>`;
+    return `<div class="pu-panel"><div><b>YouTube profile update</b> · Target account: <b>${target}</b></div>
+      <small>Kit v${esc(String(pu.kit?.version || ""))} hash ${esc(String(pu.kit?.hash || "").slice(0, 16))} · campaign rules v${esc(String(pu.campaign?.rules_version || ""))} hash ${esc(String(pu.campaign?.rules_hash || "").slice(0, 16))} · preview ${esc(String(pu.preview_hash || "").slice(0, 12))}</small>
+      ${lead}
+      ${needUpdate || needBanner ? `<small class="help">Accepted YouTube ${needUpdate ? "profile-edit" : "banner upload"} permission (one is enough): ${esc(neededList.join(", "))}. PeakCut did not add one automatically.</small>` : ""}
+      ${steps.length ? `<div class="help"><b>Reauthorization steps</b><ol>${steps.map(s => `<li>${esc(s)}</li>`).join("")}</ol>${pu.reauth_url ? `<a class="btn sm" href="${esc(pu.reauth_url)}" target="_blank" rel="noopener">Reconnect YouTube for profile edit</a>` : ""}</div>` : ""}
+      ${last ? `<div><small>Last result: <span class="pill ${last.status === "applied" ? "ok" : last.status === "failed" ? "bad" : "warn"}">${esc(last.status)}</span> ${last.status === "applied" ? "YouTube's response confirmed the approved fields." : last.status === "needs_manual_check" || last.status === "partial" ? "Check the field states below and YouTube Studio before trying again." : "No ticked field was confirmed."}</small></div>` : ""}
+      <div class="scroll"><table><tr><th>Approve</th><th>Field</th><th>Current on YouTube</th><th>Proposed from brand kit</th><th>Source · rules</th><th>State</th></tr>${rows}</table></div>
+      <div class="row" style="gap:8px;align-items:center"><button class="btn sm primary" data-act="agkitpu-apply" data-id="${esc(k.id)}" data-preview="${esc(pu.preview_hash || "")}" data-acc="${esc(acct.id || "")}"${canApply ? "" : " disabled"}>${ic("check")}Approve and update ticked fields</button>
+        <small class="help">Manual-only fields (display name, handle, profile picture) are never sent. Instagram and TikTok stay manual.</small></div></div>`;
+  };
+  const kitRow = k => {
+    const v = k.validation || {}, f = k.fields || {}, problems = [
+      ...(v.conflicts || []).map(c => "Conflict: " + c.message),
+      ...(v.missing_required || []).map(x => "Missing required rule: " + (x.label || x.field)),
+      ...(v.issues || []).map(x => x.message)];
+    const steps = k.manual_instructions || [];
+    const canApprove = ["draft", "needs_review"].includes(k.status) && v.ok && !k.stale;
+    const canApply = ["approved", "ready_to_apply"].includes(k.status) && !k.stale;
+    const canReject = ["draft", "needs_review", "approved", "ready_to_apply", "manual_setup_required"].includes(k.status);
+    const rows = Object.entries(f).map(([name, item]) => {
+      let val = item?.value;
+      if (Array.isArray(val)) val = val.map(x => "#" + x).join(" ");
+      else if (val && typeof val === "object") val = Object.entries(val).filter(([key]) => key !== "provenance").map(([key, x]) => `${key}=${x}`).join(", ");
+      return `<tr><td><b>${esc(name)}</b></td><td>${esc(String(val ?? ""))}</td><td><span class="pill">${esc(item?.provenance || "")}</span></td><td class="sub">${esc(item?.source || "")}</td><td class="sub">${esc(String(item?.limit ?? ""))}</td></tr>`;
+    }).join("");
+    return `<div class="ap-run kit-row">
+      <div class="kit-head">
+        <div class="kit-headtext"><b>${esc(k.campaign?.name || k.campaign?.key || "Campaign")} · ${esc(k.id)} · v${esc(String(k.version || 1))}</b>
+          <small>${esc(k.platform || "no platform chosen")} · campaign rules v${esc(String(k.campaign?.rules_version || 0))} hash ${esc(String(k.campaign?.rules_hash || "").slice(0, 16))} · kit hash ${esc(String(k.kit_hash || "").slice(0, 16))}</small></div>
+        <span class="pill ${statusCls(k.status)}">${esc(k.status)}</span>
+        <div class="ag-acts">${canApprove ? `<button class="btn sm primary" data-act="agkitapprove" data-id="${esc(k.id)}">${ic("check")}Approve</button>` : ""}
+          ${canApply ? `<button class="btn sm primary" data-act="agkitapply" data-id="${esc(k.id)}" data-acc="${esc(k.account?.id || "")}">${ic("play_f")}Apply to clipper</button>` : ""}
+          ${["approved", "ready_to_apply", "manual_setup_required"].includes(k.status) && !k.stale && ((k.platform || k.account?.platform || "") === "youtube") ? `<button class="btn sm" data-act="agkitpu-preview" data-id="${esc(k.id)}" data-acc="${esc(k.account?.id || "")}">${ic("eye")}Preview YouTube profile update</button>` : ""}
+          ${k.status !== "applied" ? `<button class="btn sm" data-act="agkitedit" data-id="${esc(k.id)}">${ic("sliders")}Edit</button>` : ""}
+          ${canReject ? `<button class="btn sm danger" data-act="agkitreject" data-id="${esc(k.id)}">${ic("x")}Reject</button>` : ""}</div>
+      </div>
+      <div class="ap-rbody">
+        ${k.stale ? `<div class="ag-warn">${ic("warn")}<span>Stale approval: ${esc(k.stale_reason || "campaign rules changed")}</span></div>` : ""}
+        ${problems.length ? `<div class="ag-warn">${ic("warn")}<span>${esc(problems.join(" "))}</span></div>` : `<small>Validation passed. Campaign rules and owner choices are separate.</small>`}
+        <details open><summary class="help"><b>Generated fields and provenance</b></summary><div class="scroll"><table><tr><th>Field</th><th>Value</th><th>Provenance</th><th>Source</th><th>Limit</th></tr>${rows}</table></div></details>
+        ${assetsHtml(k)}
+        ${checklistHtml(k)}
+        ${k.status === "manual_setup_required" ? `<div class="ag-warn">${ic("warn")}<span>The clipper look and template are ready. Profile fields without a verified API update stay manual; PeakCut did not send anything to the platform in the clipper step.</span></div>` : ""}
+        ${profileUpdateHtml(k)}
+        ${k.profile_text ? `<div class="ag-meta"><b>Copy-ready profile text</b></div><pre class="help" style="white-space:pre-wrap;overflow:auto;margin:6px 0">${esc(k.profile_text)}</pre>
+          <button class="btn sm" data-act="copytext" data-t="${esc(k.profile_text)}">${ic("copy")}Copy profile text</button>` : ""}
+        ${steps.length ? `<div class="ag-meta"><b>Manual profile steps</b></div><pre class="help" style="white-space:pre-wrap;overflow:auto;margin:6px 0">${esc(steps.join("\n"))}</pre>
+          <button class="btn sm" data-act="copytext" data-t="${esc(steps.join("\n"))}">${ic("copy")}Copy profile steps</button>` : ""}
+        ${g.kitEdit === k.id ? editForm(k) : ""}
+      </div></div>`;
+  };
+  return `<div class="card"><div class="card-head"><div><span class="ap-eyebrow">${ic("sliders")}Brand kit</span>
+      <h2>Campaign-aware brand kit</h2><p class="sub">Reads the campaign's saved rules with their exact version, drafts a kit with provenance for every field, and waits for your approval. YouTube bio and banner can change only after a preview and your separate approval for each field; other profile fields stay manual.</p></div>
+      <button class="btn sm" data-act="agrefresh">Refresh</button></div>
+      ${g.kitErr ? `<p class="err">${esc(g.kitErr)}</p>` : ""}${form}</div>
+    <div class="card"><div class="card-head"><div><h2>Your brand kits</h2><p class="sub">Approved kits feed the clipper template, colours, watermark text, clip length and generated previews for new campaign videos. The applied status is never shown for a profile unless a supported platform API confirms it.</p></div></div>
+      ${g.kits === null ? `<p class="help">Loading brand kits…</p>` : kits.length ? `<div class="ap-list">${kits.map(kitRow).join("")}</div>` : `<p class="help">No brand kits yet. Pick a campaign above and create the first draft.</p>`}
+      <p class="ap-note">${esc(g.kitCaps?.note || "Profile edits need a preview and owner approval. Fields without a verified API update stay manual.")}</p></div>`;
+}
+function agCampaigns(g) {
+  if (!g.overview) return `<div class="card"><p class="help">Loading…</p></div>`;
+  const o = g.overview, c = o.campaigns || {};
+  const mine = (S.mc && S.mc.list) || [], list = g.campList || [];
+  const checked = g.campChecked && !isNaN(new Date(g.campChecked)) ? new Date(g.campChecked).toLocaleString([], {month:"short", day:"numeric", hour:"2-digit", minute:"2-digit"}) : "not yet";
+  const problem = g.campCheckErr ? ` Last problem: ${g.campCheckErr}` : (g.campCheckedOk === false ? " The last check failed." : "");
+  const head = `<div class="card"><div class="card-head"><div><span class="ap-eyebrow">${ic("search")}Campaign discovery</span>
+      <h2>${(c.found || 0).toLocaleString()} campaigns found · ${mine.length} in My campaigns</h2>
+      <p class="sub">${esc(g.campSource || "Content Rewards")} is checked in the background every ${Math.max(1, Math.round((c.every || 1800) / 60))} minutes. Last checked: ${esc(checked)}.${esc(problem)}</p></div>
+      <div class="ap-actions"><button class="btn primary" data-act="agcheckcamp">${ic("up")}Check now</button><button class="btn" data-act="go" data-v="campaigns">Open Campaigns ${ic("arrowr")}</button></div></div></div>`;
+  const intel = g.campIntel || {}, picks = intel.picks || [];
+  const intelErr = g.campIntelErr || intel.problem || "";
+  const recentChanges = (intel.recent_changes && intel.recent_changes.changes) || [];
+  const intelHtml = `<div class="card"><div class="card-head"><div><span class="ap-eyebrow">${ic("chart")}Campaign intelligence</span>
+      <h2>Best campaigns to work on now</h2><p class="sub">Ranked from public data, with budget, competition and freshness warnings. It joins nothing and publishes nothing.</p></div>
+      <button class="btn sm" data-act="agrefresh">Refresh</button></div>
+      ${intelErr ? `<p class="err">${esc(intelErr)}</p>` : ""}
+      ${picks.length ? `<div class="ap-list">${picks.map(p => `<div class="ap-run"><div class="ap-rbody"><b>${esc(p.title || p.key)}</b>
+        <small>${esc(p.source_name || p.source || "")} · score ${esc(String(p.score))} (${esc(p.band || "")})${p.effort?.level ? ` · work ${esc(p.effort.level)}` : ""}${p.competition?.level && p.competition.level !== "unknown" ? ` · competition ${esc(p.competition.level)}` : ""}${p.age_days != null ? ` · ${esc(String(p.age_days))} day${Number(p.age_days) === 1 ? "" : "s"} listed` : ""}</small>
+        ${p.why?.length ? `<small>${esc(p.why.slice(0, 2).join(" · "))}</small>` : ""}
+        ${p.warnings?.length ? `<small>Warnings: ${esc(p.warnings.join(" · "))}</small>` : ""}</div>
+        <span class="pill ${p.score >= 70 ? "ok" : p.score >= 50 ? "warn" : ""}">${esc(p.band || "")}</span></div>`).join("")}</div>`
+        : intelErr ? "" : `<p class="help">No scored campaigns yet. Press Check now or Refresh.</p>`}
+      ${recentChanges.length ? `<p class="help">Recent changes: ${recentChanges.slice(0, 3).map(x => esc(`${x.title || x.key}: ${(x.changes || []).join(", ")}`)).join(" | ")}</p>` : ""}
+    </div>`;
+  const src = g.sourceIntel || {}, srcPicks = src.candidates || [], srcErr = g.sourceIntelErr || src.problem || "";
+  const sourceHtml = `<div class="card"><div class="card-head"><div><span class="ap-eyebrow">${ic("search")}Source discovery</span>
+      <h2>Source videos and channels to check</h2><p class="sub">Links found in saved campaign briefs, your videos and your streamers. PeakCut does not open them, start them or confirm reuse rights.</p></div>
+      <button class="btn sm" data-act="agrefresh">Refresh</button></div>
+      ${srcErr ? `<p class="err">${esc(srcErr)}</p>` : ""}
+      ${srcPicks.length ? `<div class="ap-list">${srcPicks.map(x => `<div class="ap-run"><div class="ap-rbody"><b>${esc(x.label || x.url)}</b>
+        <small>${esc(x.campaign_title || "")} · ${esc(x.platform || "")} ${esc(x.kind || "")} · ${esc(x.rights?.plain || "")}</small>
+        ${x.duplicate?.is_duplicate ? `<small>Already in your videos${x.duplicate.job_id ? ` (${esc(x.duplicate.job_id)})` : ""}: reuse that video.</small>` : ""}</div>
+        <span class="pill ${x.duplicate?.is_duplicate ? "" : "warn"}">${x.duplicate?.is_duplicate ? "seen" : "check rights"}</span></div>`).join("")}</div>`
+        : srcErr ? "" : `<p class="help">No source links found in saved campaign briefs or streamers yet.</p>`}</div>`;
+  const mineHtml = mine.length ? `<div class="ap-list">${mine.map(e => {
+      const u = (S.mc.usage || {})[e.key] || {streamers: [], videos: 0, clips: 0, posted: 0};
+      return `<div class="ap-run"><div class="ap-rbody"><b>${esc(e.name)}</b>
+        <small>${e.rate ? `${usd(e.rate)} per 1K views · ` : ""}${e.ready === false ? "Needs setup" : "Ready"} · ${u.clips || 0} clips · ${u.posted || 0} posted${u.streamers?.length ? " · " + u.streamers.map(x => esc(x.name)).join(", ") : ""}</small></div>
+        ${e.ready === false ? `<button class="btn sm" data-act="cpopen" data-k="${esc(e.key)}">${ic("cog")}Set up</button>` : `<button class="btn sm primary" data-act="agrunfor" data-k="${esc(e.key)}">${ic("bolt")}Start a run</button>`}
+        </div>`; }).join("")}</div>`
+    : `<p class="help">No campaigns in My campaigns yet. Add one from the list below, or open the Campaigns page to browse and search.</p>`;
+  const shown = list.slice(0, 8);
+  const cards = shown.length ? `<div class="ap-camp">${shown.map(r => `<div class="ap-crow">
+      ${r.logo || r.thumb ? `<img src="${esc(r.logo || r.thumb)}" alt="" loading="lazy">` : `<span class="ap-cnone">${esc((r.brand || r.title || "?").slice(0, 1).toUpperCase())}</span>`}
+      <div class="ap-cbody"><b title="${esc(r.title)}">${esc(r.title)}</b>
+        <small>${esc(r.brand || "")} · ${r.pool ? `${cpMoney(r.budget)} prize pool` : `${usd(r.rate)} / 1K views`} · ${esc((r.platforms || []).join(" · "))}</small></div>
+      ${S.mc.list.some(e => e.id === r.id) ? `<span class="pill ok">${ic("check")}Saved</span>` : `<button class="btn sm" data-act="cpmine" data-id="${esc(r.id)}">${ic("plus")}Add</button>`}</div>`).join("")}</div>`
+    : `<p class="help">${esc(g.campErr || "No public campaigns are saved yet. Press Check now to check Content Rewards.")}</p>`;
+  return `${head}${intelHtml}${sourceHtml}${agBranding(g)}
+    <div class="card"><div class="card-head"><div><h2>My campaigns</h2><p class="sub">Campaigns you follow. Each has its own rules, hashtags, logo and pay.</p></div></div>${mineHtml}</div>
+    <div class="card"><div class="card-head"><div><h2>Found right now</h2><p class="sub">The first ${shown.length} listed campaigns. Add one to set it up, then start a run for it.</p></div><button class="btn sm" data-act="go" data-v="campaigns" data-t="find">See all${list.length ? ` (${list.length})` : ""}</button></div>${cards}</div>`;
+}
+function agPublishIntel(g) {
+  const pi = g.pubIntel, le = g.learning, piErr = g.pubIntelErr || "", leErr = g.learningErr || "";
+  const head = `<div class="card-head"><div><span class="ap-eyebrow">${ic("chart")}Publishing intelligence</span>
+      <h2>Account health and what blocks the queue</h2><p class="sub">Reads the local queue, approval and post history. A blocked post stays queued until its approval matches. Time comparisons use only platform-reported views.</p></div>
+      <button class="btn sm" data-act="aglearn">${ic("up")}Refresh learning</button></div>`;
+  if (!pi && !le) {
+    const err = piErr || leErr;
+    return `<div class="card">${head}${err ? `<p class="err">${esc(err)}</p>` : `<p class="help">Loading publishing intelligence…</p>`}</div>`;
+  }
+  const q = pi?.queue?.summary || {}, times = pi?.best_times || {};
+  const shownWarnings = new Set((pi?.accounts || []).flatMap(a => a.warnings || []));
+  const globalWarnings = (pi?.account_warnings || []).filter(w => !shownWarnings.has(w));
+  const accRows = (pi?.accounts || []).map(a => `<div class="ap-run"><div class="ap-rbody"><b>${esc(a.name)}</b><small>${esc(a.platform_name)} · ${a.waiting || 0} waiting · ${a.blocked_waiting || 0} blocked · ${a.failed || 0} failed</small>${(a.warnings || []).map(w => `<small>${esc(w)}</small>`).join("")}</div><span class="pill ${a.ready ? "ok" : "warn"}">${a.ready ? "ready" : "needs a look"}</span></div>`).join("");
+  const blocked = (pi?.queue?.rows || []).filter(r => r.status !== "failed" && r.can_publish === false).slice(0, 5).map(r => `<div class="ap-run"><div class="ap-rbody"><b>${esc(r.title || "Untitled clip")}</b><small>${esc(r.account_name || r.account || "")} · ${esc(r.reason || "Blocked")}</small></div><span class="pill warn">blocked</span></div>`).join("");
+  const timesHtml = (times.recommendations || []).length
+    ? times.recommendations.map(r => `<span class="pill">${esc(r.name)} · ${Number(r.avg_views || 0).toLocaleString()} avg · ${r.reported_posts} posts</span>`).join(" ") + `<p class="help">${esc(times.note || "")}</p>`
+    : `<p class="help">${esc(times.note || "Not enough reported posts yet.")}</p>`;
+  const tips = (le?.suggestions || []).map(s => `<li>${esc(s)}</li>`).join("");
+  const piHtml = piErr ? `<p class="err">${esc(piErr)}</p>` : pi ? `
+    ${globalWarnings.map(w => `<div class="ag-warn">${ic("warn")}<span>${esc(w)}</span></div>`).join("")}
+    <div class="tiles"><div class="tile"><i>${ic("clock")}</i><b>${Number(q.ready || 0).toLocaleString()}</b><span>Ready in queue</span></div><div class="tile"><i>${ic("warn")}</i><b>${Number(q.waiting_approval || 0).toLocaleString()}</b><span>Blocked in queue</span></div><div class="tile"><i>${ic("eye")}</i><b>${Number(times.reported_posts || 0).toLocaleString()}</b><span>Reported posts in window</span></div></div>
+    <div class="split"><div><h2>Accounts</h2>${accRows || `<p class="help">Connect an account in Settings to queue posts.</p>`}</div><div><h2>Best local posting times</h2>${timesHtml}</div></div>
+    <h2>Blocked waiting posts</h2>${blocked || `<p class="help">No queued post is blocked right now.</p>`}` : "";
+  const learnHtml = leErr ? `<p class="err">${esc(leErr)}</p>` : tips ? `<ul class="help">${tips}</ul>` : `<p class="help">Not enough reported posts yet.</p>`;
+  return `<div class="card">${head}${piHtml}
+    <h2>What past posts show</h2>${learnHtml}
+    <p class="ap-note">Suggestions describe only your own reported views and sample sizes. They are not proof of cause, and nothing is changed automatically.</p></div>`;
+}
+function agPublishing(g) {
+  if (!g.overview) return `<div class="card"><p class="help">Loading…</p></div>`;
+  const o = g.overview, pub = o.publishing || {}, q = o.queue || [];
+  const rows = [...q.filter(p => ["scheduled", "posting"].includes(p.status)), ...q.filter(p => !["scheduled", "posting"].includes(p.status))];
+  const tile = (icon, big, label) => `<div class="tile"><i>${ic(icon)}</i><b>${big}</b><span>${esc(label)}</span></div>`;
+  const item = p => {
+    const st = p.status === "posted" ? "ok" : p.status === "failed" ? "bad" : p.status === "posting" ? "ok" : p.status === "cancelled" ? "" : "warn";
+    const whenTxt = p.status === "posted" ? `posted ${when(p.posted_at)}` : p.status === "failed" ? `failed ${when(p.at || p.due_at)}` : `goes out ${when(p.due_at)}`;
+    return `<div class="ap-run">
+      ${p.cover ? `<img class="ap-thumb" src="${esc(p.cover)}" alt="" loading="lazy">` : ""}
+      <div class="ap-rbody"><b>${esc(p.title || "Untitled clip")}</b>
+        <small>${esc(p.creator_name || "")}${p.creator_name ? " · " : ""}${esc(p.account_name || p.account || "")}${p.platform ? " · " + esc(String(p.platform).charAt(0).toUpperCase() + String(p.platform).slice(1)) : ""} · ${esc(whenTxt)}</small>
+        ${p.views != null ? `<small>${Number(p.views).toLocaleString()} reported views</small>` : ""}
+        ${p.error ? `<small>Problem: ${esc(String(p.error).slice(0, 220))}</small>` : ""}</div>
+      <span class="pill ${st}">${esc(p.status)}</span>
+      ${p.status === "scheduled" ? `<button class="btn sm primary" data-act="agpost" data-id="${esc(p.id)}" data-a="now">${ic("send")}Post now</button><button class="btn sm" data-act="agpost" data-id="${esc(p.id)}" data-a="cancel">Cancel</button>` : ""}
+      ${p.status === "failed" ? `<button class="btn sm" data-act="agpost" data-id="${esc(p.id)}" data-a="retry">${ic("up")}Retry</button>` : ""}
+      ${p.status === "posted" && p.url ? `<a class="btn sm" href="${esc(p.url)}" target="_blank" rel="noopener">Open ${ic("upright")}</a>` : ""}
+    </div>`;
+  };
+  return `<div class="card"><div class="card-head"><div><span class="ap-eyebrow">${ic("send")}Publishing</span>
+      <h2>${pub.paused ? "Posting is paused" : "Posts go out in order"}</h2>
+      <p class="sub">Approved clips are queued with a gap between posts. The queue checks the approval again right before each upload.</p></div>
+      <div class="ap-actions"><button class="btn sm" data-act="go" data-v="schedule">${ic("cal")}Open calendar</button><button class="btn sm" data-act="agrefresh">Refresh</button></div></div>
+    <div class="tiles">${tile("send", (pub.posted_today || 0).toLocaleString(), "Posted today")}${tile("clock", (pub.waiting || 0).toLocaleString(), "Waiting in the queue")}${tile("check", (pub.posted_total || 0).toLocaleString(), "Posted in all")}${tile("warn", (pub.failed || 0).toLocaleString(), "Failed")}</div>
+    ${rows.length ? `<div class="ap-list">${rows.map(item).join("")}</div>` : `<p class="help">Nothing in the queue yet. Approve a clip, then choose an account and a time to post it.</p>`}
+    <p class="ap-note">Views come in from the platform about every ${o.services?.analytics_every_min || 30} minutes. Use Monitor to check them now.</p></div>${agPublishIntel(g)}`;
+}
+function agApprovals(g) {
+  if (!g.approvals) return `<div class="card"><p class="help">Loading…</p></div>`;
+  const list = g.approvals.filter(a => !g.state || a.state === g.state);
+  const st = {waiting: "warn", approved: "ok", rejected: "bad", expired: ""};
+  const head = `<div class="ag-head"><div class="card-head"><div><h2>Approvals</h2><p class="sub">A clip goes out only after you approve it, as it is now, for that account.</p></div></div>
+    <span class="grow"></span>
+    <select data-agstate aria-label="Show requests">${[["", "All"], ["waiting", "Waiting"], ["approved", "Approved"], ["rejected", "Rejected"], ["expired", "Expired"]].map(([k, l]) => `<option value="${k}"${g.state === k ? " selected" : ""}>${l}</option>`).join("")}</select>
+    <button class="btn sm" data-act="agrefresh">Refresh</button></div>`;
+  const item = a => {
+    const w = a.what || {};
+    const accText = a.accounts?.length ? a.accounts.map(agAccName).join(", ") : "Any account";
+    const tags = (w.hashtags || []).map(h => "#" + h).join(" ");
+    const j = jobOf(a.job_id), cl = j?.clips?.find(x => x.id === a.clip_id);
+    const thumb = cl?.cover ? `<a href="/media/${encodeURIComponent(a.job_id)}/${esc(cl.file || "")}?download=1" target="_blank" rel="noopener" title="Open the clip"><img class="ap-thumb" src="/media/${encodeURIComponent(a.job_id)}/${esc(cl.cover)}?v=${cl.version || 0}" alt="" loading="lazy"></a>` : "";
+    return `<div class="ag-item">
+      <div style="display:flex;gap:12px;align-items:flex-start"><div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:8px">
+      <div class="ag-top"><b>${esc(a.title || "Untitled clip")}</b><span class="pill ${st[a.state] || ""}">${esc(a.state)}</span>${a.can_publish ? `<span class="pill ok">Can post now</span>` : ""}</div>
+      <div class="ag-meta">${esc(a.asked_by || "An agent")} asked ${esc(when(a.created_at))} · ${esc(a.job_id)} / ${esc(a.clip_id)}</div>
+      <div class="ag-meta">Goes to: <b>${esc(accText)}</b>${a.decided_at ? ` · answered ${esc(when(a.decided_at))}` : ""}</div>
+      <div class="ag-what"><div><span>Title:</span> ${esc(w.title || "")}</div><div><span>Heading:</span> ${esc(w.heading || "None")}</div>
+        <div><span>Description:</span> ${esc(w.description || "None")}</div><div><span>Hashtags:</span> ${esc(tags || "None")}</div>
+        <div><span>Clip:</span> ${esc(fmt(w.start || 0))} to ${esc(fmt(w.end || 0))}</div></div>
+      ${!a.still_matches ? `<div class="ag-warn">${ic("warn")}<span>The clip changed after this was asked, so this approval does not cover it now.</span></div>` : ""}
+      ${a.note ? `<div class="ag-meta">Note: ${esc(a.note)}</div>` : ""}
+      ${a.state === "waiting" ? `<div class="ag-acts"><input data-anote="${esc(a.id)}" maxlength="400" placeholder="Note for the record (optional)" aria-label="Note for the record">
+        <button class="btn sm primary" data-act="agapprove" data-id="${esc(a.id)}">${ic("check")}Approve</button>
+        <button class="btn sm danger" data-act="agreject" data-id="${esc(a.id)}">${ic("x")}Reject</button></div>` : ""}
+      ${a.state === "approved" && a.auto ? `<div class="ag-acts"><button class="btn sm danger" data-act="agwithdraw" data-id="${esc(a.id)}">${ic("x")}Withdraw auto-approval</button></div>` : ""}
+      </div>${thumb}</div>
+    </div>`;
+  };
+  const cnt = s => g.approvals.filter(a => a.state === s).length;
+  const tile = (icon, n, label) => `<div class="tile"><i>${ic(icon)}</i><b>${n}</b><span>${esc(label)}</span></div>`;
+  const summary = `<div class="tiles">${tile("clock", cnt("waiting"), "Waiting for you")}${tile("check", cnt("approved"), "Approved")}${tile("x", cnt("rejected"), "Rejected")}${tile("warn", cnt("expired"), "Out of date")}</div>`;
+  return `${head}${summary}<div class="card">${list.length ? list.map(item).join("") : `<p class="help">No requests here.</p>`}</div>`;
+}
+function agRevenueOps(g) {
+  const rv = g.revenue, op = g.ops, rvErr = g.revenueErr || "", opErr = g.opsErr || "";
+  const head = `<div class="card-head"><div><span class="ap-eyebrow">${ic("money")}Revenue and operations</span><h2>Money kept apart and what needs you now</h2><p class="sub">Estimated, confirmed and paid are never mixed. Confirmed and paid need evidence you recorded.</p></div><button class="btn sm" data-act="agpatrol">${ic("check")}Run patrol</button></div>`;
+  if (!rv && !op) {
+    const err = rvErr || opErr;
+    return `<div class="card">${head}${err ? `<p class="err">${esc(err)}</p>` : `<p class="help">Loading operations…</p>`}</div>`;
+  }
+  const cur = rv?.currency || "USD";
+  const mon = (n, code = cur) => code + " " + Number(n || 0).toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2});
+  const rows = (rv?.campaigns || []).slice(0, 10).map(c => `<tr><td>${esc(c.name || c.campaign_id)}</td><td class="num">${Number(c.views || 0).toLocaleString()}</td><td class="num">${mon(c.estimated_rewards, c.currency)}</td><td class="num">${mon(c.confirmed_rewards, c.currency)}</td><td class="num">${mon(c.paid_earnings, c.currency)}</td></tr>`).join("");
+  const acts = (op?.next_actions || []).slice(0, 6).map(a => `<div class="ap-run"><div class="ap-rbody"><b>${esc(a.title)}</b><small>${esc(a.why)} · ${esc(a.where)}</small></div><span class="pill ${a.priority === "high" ? "bad" : a.priority === "medium" ? "warn" : ""}">${esc(a.priority)}</span></div>`).join("");
+  const c = op?.counts || {};
+  const rvHtml = rvErr ? `<p class="err">${esc(rvErr)}</p>` : rv ? `
+    <div class="tiles"><div class="tile"><i>${ic("money")}</i><b>${mon(rv.estimated_rewards)}</b><span>Estimated, not paid</span></div><div class="tile"><i>${ic("check")}</i><b>${mon(rv.confirmed_rewards)}</b><span>Confirmed</span></div><div class="tile"><i>${ic("send")}</i><b>${mon(rv.paid_earnings)}</b><span>Paid</span></div><div class="tile"><i>${ic("warn")}</i><b>${Number(c.approvals_waiting || 0).toLocaleString()}</b><span>Approvals waiting</span></div></div>
+    ${(rv.warnings || []).map(w => `<p class="help">${esc(w)}</p>`).join("")}
+    ${rows ? `<div class="scroll"><table><tr><th>Campaign</th><th class="num">Reported views</th><th class="num">Estimated</th><th class="num">Confirmed</th><th class="num">Paid</th></tr>${rows}</table></div>` : `<p class="help">No campaign revenue yet.</p>`}` : "";
+  const opHtml = opErr ? `<p class="err">${esc(opErr)}</p>` : `<h2>Next actions</h2>${acts || `<p class="help">No action is waiting.${op?.last_patrol_text ? " Last patrol: " + esc(op.last_patrol_text) : ""}</p>`}`;
+  return `<div class="card">${head}${rvHtml}
+    ${opHtml}
+    <p class="ap-note">The patrol refreshes the local learning profile and saves a report. It never starts, approves or publishes anything.</p></div>`;
+}
+function agAnalytics(g) {
+  if (!g.analytics) return `<div class="card"><p class="help">Loading…</p></div>`;
+  const a = g.analytics, p = a.posts || {}, v = a.views || {}, e = a.earnings || {};
+  const mon = n => "$" + Number(n || 0).toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2});
+  const tbl = (rows, cols, empty) => rows.length ? `<div class="scroll"><table><tr>${cols.map(c => `<th${c.num ? ' class="num"' : ""}>${esc(c.label)}</th>`).join("")}</tr>
+    ${rows.map(r => `<tr>${cols.map(c => `<td${c.num ? ' class="num"' : ""}>${c.html ? c.html(r) : esc(String(c.get(r)))}</td>`).join("")}</tr>`).join("")}</table></div>` : `<p class="help">${esc(empty || "Nothing yet.")}</p>`;
+  const days = [[7, "Last 7 days"], [14, "Last 14 days"], [30, "Last 30 days"], [90, "Last 90 days"]];
+  const head = `<div class="ag-head"><div class="card-head"><div><span class="ap-eyebrow">${ic("chart")}Content monitor</span><h2>Posting results</h2><p class="sub">Views are only the counts the platforms reported. Nothing is guessed.</p></div></div>
+    <span class="grow"></span>
+    <button class="btn sm primary" data-act="agviews">${ic("up")}Check views now</button>
+    <select data-agdays aria-label="Show days">${days.map(([n, l]) => `<option value="${n}"${g.days === n ? " selected" : ""}>${l}</option>`).join("")}</select>
+    <button class="btn sm" data-act="agrefresh">Refresh</button></div>`;
+  const tile = (icon, big, label, cnt, money) => `<div class="tile"><i>${ic(icon)}</i><b data-count="${cnt || 0}"${money ? " data-count-money" : ""}>${big}</b><span>${esc(label)}</span></div>`;
+  const counts = `<div class="tiles">${tile("send", (p.posted || 0).toLocaleString(), "Posted", p.posted)}${tile("clock", (p.waiting || 0).toLocaleString(), "Waiting to post", p.waiting)}${tile("check", (p.waiting_approval || 0).toLocaleString(), "Wait for your approval", p.waiting_approval)}${tile("warn", (p.failed || 0).toLocaleString(), "Failed", p.failed)}</div>`;
+  const views = `<div class="tiles">${tile("eye", (v.reported_total || 0).toLocaleString(), "Views the platforms reported", v.reported_total)}${tile("chart", (v.posts_reported || 0).toLocaleString(), "Posts with a reported count", v.posts_reported)}${tile("film", (v.posts_not_reported || 0).toLocaleString(), "Posts with no reported count", v.posts_not_reported)}${tile("money", mon(e.estimated_rewards), "Estimated rewards (not paid)", e.estimated_rewards, true)}</div>`;
+  const money = `<div class="card"><h2>Money, kept apart</h2><div class="stats">
+      <div class="stat"><b data-count="${e.estimated_rewards || 0}" data-count-money>${mon(e.estimated_rewards)}</b><span>Estimated: attributed views × each campaign's own rate. Not paid</span></div>
+      <div class="stat"><b data-count="${e.confirmed_rewards || 0}" data-count-money>${mon(e.confirmed_rewards)}</b><span>Confirmed by evidence you recorded</span></div>
+      <div class="stat"><b data-count="${e.paid_earnings || 0}" data-count-money>${mon(e.paid_earnings)}</b><span>Paid: money you received</span></div>
+      <div class="stat"><b data-count="${e.actual_views || 0}">${(e.actual_views || 0).toLocaleString()}</b><span>Actual views on posted clips</span></div></div>
+      <p class="help">${esc(a.basis || "")}</p></div>`;
+  const platform = tbl(a.by_platform || [], [{label: "Platform", get: r => r.name}, {label: "Posted", get: r => r.posted, num: true}, {label: "Waiting", get: r => r.waiting, num: true}, {label: "Reported views", get: r => r.views.toLocaleString(), num: true}, {label: "No count", get: r => r.not_reported, num: true}], "No posts yet.");
+  const creator = tbl((a.by_creator || []).map(r => ({...r, name: r.name || r.id})), [{label: "Streamer", get: r => r.name}, {label: "Posted", get: r => r.posted, num: true}, {label: "Waiting", get: r => r.waiting, num: true}, {label: "Reported views", get: r => r.views.toLocaleString(), num: true}, {label: "No count", get: r => r.not_reported, num: true}], "No streamer posts yet.");
+  const campaign = tbl(a.by_campaign || [], [{label: "Campaign", get: r => r.campaign}, {label: "Posted", get: r => r.posted, num: true}, {label: "Reported views", get: r => r.views.toLocaleString(), num: true}, {label: "No count", get: r => r.not_reported, num: true}], "No campaign posts yet.");
+  const top = tbl(a.top || [], [{label: "Clip", html: r => r.url ? `<a class="lnk" href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.title)}</a>` : esc(r.title)}, {label: "Platform", get: r => ({youtube: "YouTube", instagram: "Instagram", tiktok: "TikTok"})[r.platform] || r.platform || ""}, {label: "Account", get: r => r.account}, {label: "Reported views", get: r => r.views.toLocaleString(), num: true}, {label: "Posted", get: r => when(r.posted_at)}], "No posted clip has a reported view count yet.");
+  const daily = tbl((a.daily || []).filter(d => d.posted || d.views).slice().reverse(), [{label: "Day", get: r => r.day}, {label: "Posted", get: r => r.posted, num: true}, {label: "Reported views", get: r => r.views.toLocaleString(), num: true}], "No posts went out in this period.");
+  const chart = `<div class="card"><h2>Reported views, last ${a.window_days || g.days} days</h2>${apBarChart(a.daily || [])}</div>`;
+  return `${head}${counts}${views}${chart}${money}
+    <div class="split"><div class="card"><h2>By platform</h2>${platform}</div><div class="card"><h2>By streamer</h2>${creator}</div></div>
+    <div class="card"><h2>By campaign</h2>${campaign}</div>
+    <div class="card"><h2>Best posts</h2>${top}</div>
+    <div class="card"><h2>Days with posts</h2><div class="ag-scroll">${daily}</div></div>${agRevenueOps(g)}`;
+}
+function agTokens(g) {
+  if (!g.tokens) return `<div class="card"><p class="help">Loading…</p></div>`;
+  const plain = {read: "Look at status, videos, campaigns, approvals and analytics. Changes nothing.", "jobs:write": "Start and stop videos, ask for approval, and queue approved posts.", "runs:write": "Start, pause, resume and stop in-app runs. It cannot approve a start or a clip."};
+  const newTok = g.newToken ? `<div class="ag-token"><b>New token (shown once)</b><code>${esc(g.newToken)}</code>
+    <div class="ag-acts"><button class="btn sm" data-act="copytext" data-t="${esc(g.newToken)}">${ic("copy")}Copy</button><button class="btn sm ghost" data-act="agtokhide">Hide</button></div>
+    <p class="help">Keep this token now. Cut it by Ai With Atif does not keep it and cannot show it again.</p></div>` : "";
+  const scopeCk = (g.permissions || []).map(p => `<label class="ck"><input type="checkbox" value="${esc(p)}"${p === "read" ? " checked" : ""}>${esc(p)}</label>`).join("");
+  const rows = g.tokens.map(t => `<tr><td><b>${esc(t.label)}</b></td><td>${t.scopes.map(s => `<span class="pill">${esc(s)}</span>`).join(" ")}</td>
+    <td>…${esc(t.hint)}</td><td class="sub">${esc(when(t.created_at))}</td><td class="sub">${t.last_used ? esc(when(t.last_used)) : "Never"}</td>
+    <td>${t.revoked ? `<span class="pill">Turned off</span>` : `<span class="pill ok">Working</span>`}</td>
+    <td>${t.revoked ? "" : `<button class="btn sm danger" data-act="agrevoke" data-id="${esc(t.id)}">Turn off</button>`}</td></tr>`).join("");
+  const tools = g.catalogue || [];
+  return `${newTok}
+    <div class="card"><div class="card-head"><div><h2>New agent token</h2><p class="sub">A program (like Hermes) uses a token instead of your sign-in. You choose what it may do.</p></div></div>
+      <div class="ag-form"><label class="f">Name<input id="ag_label" maxlength="80" placeholder="For example: Hermes" autocomplete="off"></label>
+        <div><div class="ag-meta" style="font-weight:600;margin-bottom:7px">Permissions</div><div class="row" id="ag_scopes">${scopeCk}</div>
+          <p class="help" style="margin-top:8px">${(g.permissions || []).map(p => `<b>${esc(p)}</b>: ${esc(plain[p] || "")}`).join(" · ")}</p></div>
+        <div><button class="btn primary" data-act="agtokennew">${ic("plus")}Create token</button></div></div></div>
+    <div class="card"><div class="card-head"><div><h2>Your agent tokens</h2><p class="sub">PeakCut keeps only the last four characters of each token.</p></div></div>
+      ${g.tokens.length ? `<div class="scroll"><table><tr><th>Name</th><th>Permissions</th><th>Ends with</th><th>Created</th><th>Last used</th><th>State</th><th></th></tr>${rows}</table></div>` : `<p class="help">No agent tokens yet.</p>`}</div>
+    <div class="card"><div class="card-head"><div><h2>What an agent may do</h2><p class="sub">${tools.length} tools. No agent can approve a clip or a start, delete anything or change settings.</p></div></div>
+      <div class="scroll ag-scroll"><table><tr><th>Tool</th><th>What it does</th><th>Permission</th><th>Changes something</th></tr>
+      ${tools.map(t => `<tr><td><b>${esc(t.name)}</b></td><td class="sub">${esc(t.summary || "")}</td><td><span class="pill">${esc(t.permission)}</span></td><td>${t.changes_something ? "Yes" : "No"}</td></tr>`).join("")}</table></div></div>`;
+}
+function agActivity(g) {
+  if (!g.runs) return `<div class="card"><p class="help">Loading…</p></div>`;
+  return `<div class="card"><div class="card-head"><div><h2>Recent agent calls</h2><p class="sub">Every call an agent made, written down by PeakCut. No token or password is ever recorded.</p></div>
+    <button class="btn sm" data-act="agrefresh">Refresh</button></div>
+    ${g.runs.length ? `<div class="scroll"><table><tr><th>When</th><th>Tool</th><th>Result</th><th class="num">Took</th><th>Arguments</th></tr>
+    ${g.runs.map(r => `<tr><td class="sub">${esc(when(r.t))}</td><td><b>${esc(r.tool)}</b></td><td>${r.ok ? `<span class="pill ok">OK</span>` : `<span class="pill bad">Refused</span><div class="sub">${esc(r.error || "")}</div>`}</td><td class="num">${r.ms} ms</td><td class="sub">${esc(String(r.args || "{}").slice(0, 160))}</td></tr>`).join("")}</table></div>` : `<p class="help">No agent calls yet.</p>`}</div>`;
+}
+function agStepText(s) {
+  const r = s.result || {}, bits = [];
+  if (s.note) bits.push(s.note);
+  if (Array.isArray(r.queued) && r.queued.length) bits.push("Queued: " + r.queued.map(x => x.clip_id).join(", "));
+  if (Array.isArray(r.waiting) && r.waiting.length) bits.push("Waiting for you: " + r.waiting.map(x => x.clip_id + (x.why_waiting ? " (" + x.why_waiting + ")" : "")).join("; "));
+  if (Array.isArray(r.approved) && r.approved.length) bits.push("Approved: " + r.approved.map(x => x.clip_id + (x.how === "auto" ? " (auto)" : "")).join(", "));
+  if (Array.isArray(r.passed) && r.passed.length) bits.push("Passed: " + r.passed.map(x => x.clip_id).join(", "));
+  if (Array.isArray(r.needs_look) && r.needs_look.length) bits.push("Needs a look: " + r.needs_look.map(x => x.clip_id).join(", "));
+  if (Array.isArray(r.skipped) && r.skipped.length) bits.push("Skipped: " + r.skipped.map(x => x.clip_id).join(", "));
+  if (Array.isArray(r.checked_now)) for (const x of r.checked_now) bits.push((x.clip_id || "Check") + ": " + (x.note || (x.checked_now ? "checked" : "not checked")));
+  if (Array.isArray(r.errors) && r.errors.length) bits.push("Errors: " + r.errors.map(x => x.clip_id + ": " + x.error).join("; "));
+  return bits.join(" · ");
+}
+function agLoop(g) {
+  if (!g.loop) return `<div class="card"><p class="help">Loading…</p></div>`;
+  const L = g.loop, st = {running: "ok", waiting: "warn", paused: "warn", done: "ok", stopped: "", failed: "bad"};
+  const STAGE_ORDER = ["check", "choose", "make", "selfcheck", "approve", "schedule", "review"];
+  const stageTitle = k => (L.stages && L.stages[k]) || k;
+  const stageStrip = r => {
+    const cur = STAGE_ORDER.indexOf(r.stage);
+    return `<div class="ap-stages">${STAGE_ORDER.map((k, i) => {
+      const cls = r.state === "done" || (cur >= 0 && i < cur) ? "done" : (i === cur && ["running", "waiting", "paused"].includes(r.state)) ? "on" : "";
+      return `${i ? '<span class="ap-stage-line"></span>' : ""}<span class="ap-stage ${cls}"><i>${cls === "done" ? "\u2713" : i + 1}</i>${esc(stageTitle(k))}</span>`;
+    }).join("")}</div>`;
+  };
+  const flow = `<div class="ap-stages" aria-label="Run stages">${STAGE_ORDER.map((k, i) => `${i ? '<span class="ap-stage-line"></span>' : ""}<span class="ap-stage"><i>${i + 1}</i>${esc(stageTitle(k))}</span>`).join("")}</div>`;
+  const pol = (L.policies || []).map(p => `<div class="ag-item" data-pol="${esc(p.account)}">
+    <div class="ag-top"><b>${esc(p.name || p.account)}</b><span class="pill">${esc(p.platform_label || p.platform || "Account")}</span>${p.enabled ? `<span class="pill ok">Auto-approve on</span>` : `<span class="pill">Off</span>`}</div>
+    <div class="ag-meta">${p.saved ? `Policy version ${p.version} · saved ${esc(when(p.updated_at))}` : "Not saved yet; the safe default is off and ask first."}</div>
+    <div class="ag-form">
+      <label class="ck"><input type="checkbox" data-lp="enabled"${p.enabled ? " checked" : ""}>Auto-approve clips that pass their self-check</label>
+      <div class="row">
+        <label class="f">Lowest readiness score (0–100)<input type="number" min="0" max="100" data-lp="min_score" value="${esc(p.min_score)}"></label>
+        <label class="f">Most auto-approved posts a day<input type="number" min="0" max="50" data-lp="daily_cap" value="${esc(p.daily_cap)}"></label>
+      </div>
+      <label class="ck"><input type="checkbox" data-lp="all_accounts">Also save this policy to all my connected accounts</label>
+      <label class="f">Only these campaigns (keys, comma between; empty = any)<input data-lp="allow_campaigns" value="${esc((p.allow_campaigns || []).join(", "))}"></label>
+      <div class="ag-acts"><button class="btn sm primary" data-act="loopPolSave" data-account="${esc(p.account)}">${ic("check")}Save policy</button></div>
+    </div></div>`).join("");
+  const acctOpts = (L.accounts || []).map(a => `<option value="${esc(a.id)}">${esc(a.label)} · ${esc(a.name || a.id)}</option>`).join("");
+  const campOpts = (S.mc?.list || []).map(e => `<option value="${esc(e.key)}"${g.campSel === e.key ? " selected" : ""}>${esc(e.name)}${e.ready === false ? " (needs setup)" : ""}</option>`).join("");
+  const creatorOpts = (S.creators || []).map(c => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join("");
+  const start = (L.accounts || []).length ? `<div class="card"><div class="card-head"><div><span class="ap-eyebrow">${ic("bolt")}Automation</span><h2>Start a run</h2><p class="sub">A run makes one video, checks each clip, gets your approval (or your policy's), queues the posts and records the results.</p></div></div>
+    ${flow}
+    <div class="ag-form">
+      <label class="f">Social account<select id="loop_account">${acctOpts}</select></label>
+      <label class="f">Campaign (optional)<select id="loop_campaign"><option value="">No campaign / let the agent pick</option>${campOpts}</select></label>
+      <label class="f">Streamer (optional)<select id="loop_creator"><option value="">Account default</option>${creatorOpts}</select></label>
+      <label class="f">Video link (optional)<input id="loop_url" maxlength="500" placeholder="YouTube, Twitch or Kick link" autocomplete="off"></label>
+      <label class="f">Or a video already in PeakCut (optional)<input id="loop_job" maxlength="60" placeholder="Video id from All videos" autocomplete="off"></label>
+      <label class="f">More videos (optional, one per line: a video id or a link, up to 2 more)<textarea id="loop_more" rows="2" maxlength="1000" placeholder="One video id or link per line"></textarea></label>
+      <label class="f">Goal (optional, plain words)<input id="loop_goal" maxlength="300" placeholder="For example: make clips for my best campaign" autocomplete="off"></label>
+      <div><button class="btn primary" data-act="loopRun">${ic("bolt")}Start a run</button></div>
+    </div>
+    <p class="help">Give a link, a video id, a goal, or pick a campaign: with none of the first three it takes the top ready clip from your strategy shortlist. It stops and tells you instead of swapping the account, campaign or video. Every video waits for your start approval.</p></div>` : `<div class="card"><p class="help">Connect a social account in Settings first. A run posts only to the account you pick.</p></div>`;
+  const finishedRun = r => ["done", "stopped", "failed"].includes(r.state);
+  const shownRuns = (L.runs || []).filter(r => !g.loopHide || !finishedRun(r));
+  const runs = shownRuns.map(r => `<div class="ag-item">
+    <div class="ag-top"><b>${esc(r.goal || ("Run " + r.id.slice(0, 6)))}</b><span class="pill ${st[r.state] || ""}">${esc(r.state)}</span><span class="pill">${esc(r.stage_title || r.stage)}</span></div>
+    <div class="ag-meta">${esc(r.account_name || r.account)}${r.platform_label ? " · " + esc(r.platform_label) : ""} · started ${esc(when(r.created_at))}${r.job_id ? ` · video ${esc(r.job_id)}` : ""}${(r.target?.batch || []).length ? ` · ${(r.target.batch.length + 1)} videos in this run` : ""}</div>
+    ${stageStrip(r)}
+    ${r.reason ? `<div class="ag-meta">${esc(r.reason)}</div>` : ""}
+    ${(r.steps || []).length ? `<details class="ag-steps"><summary>Steps (${r.steps.length})</summary>${r.steps.map(s => {
+      const text = agStepText(s);
+      return `<div class="ag-meta"><b>${esc(s.stage_title)}</b> · try ${esc(String(s.attempt || 1))} · ${esc(s.state)}${s.tools?.length ? ` · ${esc(s.tools.join(", "))}` : ""}${text ? ` · ${esc(text)}` : ""}</div>`;
+    }).join("")}</details>` : ""}
+    <div class="ag-acts">${r.gate === "start" ? `<button class="btn sm primary" data-act="loopStartOk" data-id="${esc(r.id)}">${ic("play_f")}Approve start</button>` : ""}
+      ${r.state === "running" || r.state === "waiting" ? `<button class="btn sm" data-act="loopPause" data-id="${esc(r.id)}">${ic("pause")}Pause run</button>` : ""}
+      ${r.state === "paused" ? `<button class="btn sm primary" data-act="loopResume" data-id="${esc(r.id)}">${ic("play_f")}Resume run</button>` : ""}
+      ${["running", "waiting", "paused"].includes(r.state) ? `<button class="btn sm danger" data-act="loopStop" data-id="${esc(r.id)}">${ic("x")}Stop run</button>` : ""}</div></div>`).join("");
+  return `<div class="card"><div class="card-head"><div><h2>Auto-approve policy per account</h2><p class="sub">Off by default. A clip goes out without a new request only after you approved the start of that video, it passed its self-check, and it meets this policy. Everything else still waits for you. Every video always waits for your start approval.</p></div></div>${pol || `<p class="help">No connected social accounts yet.</p>`}</div>
+    ${start}
+    <div class="card"><div class="card-head"><div><h2>Runs</h2><p class="sub">Every stage saves a checkpoint. Open a run's steps to see what it decided. A restart or a waiting approval carries on from the last saved step.</p></div>
+      <button class="btn sm" data-act="loopToggleOld">${g.loopHide ? "Show finished runs" : "Hide finished runs"}</button>
+      <button class="btn sm danger" data-act="loopClear">${ic("x")}Clear finished runs</button>
+      <button class="btn sm" data-act="agrefresh">Refresh</button></div>
+      ${runs || `<p class="help">No runs to show.</p>`}</div>`;
+}
+let agLastInd = null;
+function agMoveInd() {
+  const nav = $("#agents .tabs"), on = nav?.querySelector(".tabbtn.on");
+  if (!on) return;
+  let ind = nav.querySelector(".ind");
+  if (!ind) {
+    ind = document.createElement("span"); ind.className = "ind"; nav.prepend(ind);
+    if (agLastInd) { ind.style.transition = "none"; ind.style.width = agLastInd.w + "px"; ind.style.transform = `translateX(${agLastInd.x}px)`; ind.offsetWidth; ind.style.transition = ""; }
+  }
+  const x = on.offsetLeft, w = on.offsetWidth;
+  requestAnimationFrame(() => { ind.style.width = w + "px"; ind.style.transform = `translateX(${x}px)`; });
+  agLastInd = {x, w};
+}
+function drawAgents() {
+  const box = $("#agents"); if (!box) return;
+  const g = agState();
+  if (!AG_TABS.some(x => x[0] === g.tab)) g.tab = "overview";
+  const waiting = g.overview ? (g.overview.approvals?.waiting || 0) : (g.approvals ? g.approvals.filter(a => a.state === "waiting").length : 0);
+  const active = (g.overview?.content?.runs_active || 0) + (g.overview?.content?.runs_paused || 0);
+  const tabs = `<div class="tabs" role="tablist">${AG_TABS.map(([k, label, icon]) => `<button class="tabbtn ${g.tab === k ? "on" : ""}" data-act="agtab" data-t="${k}" role="tab" aria-selected="${g.tab === k}">${ic(icon)}${label}${k === "approvals" && waiting ? `<span class="n">${waiting}</span>` : ""}${k === "loop" && active ? `<span class="n">${active}</span>` : ""}</button>`).join("")}</div>`;
+  const body = g.tab === "overview" ? agOverview(g) : g.tab === "campaigns" ? agCampaigns(g) : g.tab === "brandkit" ? agBrandKit(g) : g.tab === "approvals" ? agApprovals(g)
+    : g.tab === "analytics" ? agAnalytics(g) : g.tab === "agents" ? agTokens(g) : g.tab === "publishing" ? agPublishing(g)
+    : g.tab === "loop" ? agLoop(g) : agActivity(g);
+  put(box, tabs + (g.err ? `<div class="card"><p class="err">${esc(g.err)}</p></div>` : "") + body);
+  agMoveInd();
+}
+document.addEventListener("change", e => {
+  const t = e.target;
+  if (!t.dataset) return;
+  if (t.dataset.agstate !== undefined) { agState().state = t.value; drawAgents(); }
+  if (t.dataset.agdays !== undefined) { agState().days = +t.value; loadAgents(); }
+  if (t.dataset.agbrandscope !== undefined) {
+    const v = String(t.value || "default|"), i = v.indexOf("|");
+    agState().brandScope = v.slice(0, i) || "default"; agState().brandKey = v.slice(i + 1);
+    loadAgents();
+  }
+});
 
 /* ============================================================ render + polling */
 function render() {
@@ -7149,8 +8550,316 @@ document.addEventListener("click", async e => {
       S.storOpen = false; toast("Saved. Close Cut it by Ai With Atif and start it again to switch to the new folder.", "ok"); return drawSettings();
     }
     if (a === "storcancel") { await send("/api/storage", {cancel: true}, "PUT"); toast("Kept the current folder", "ok"); return drawSettings(); }
+    if (a === "drivesync") {
+      b.disabled = true;
+      try { const r = await send("/api/drive/sync", {force: true}); toast(`Saved ${r.uploaded_clips} clip${r.uploaded_clips === 1 ? "" : "s"} and the report for ${r.date}.`, "ok"); }
+      catch (err) { toast(err.message, "bad"); }
+      finally { b.disabled = false; }
+      return drawSettings();
+    }
+    if (a === "driveauto") {
+      try { await send("/api/drive", {auto: d.v === "1"}, "PUT"); toast(d.v === "1" ? "PeakCut will save clips and reports by itself." : "Automatic saving to Google Drive is off.", "ok"); }
+      catch (err) { toast(err.message, "bad"); }
+      return drawSettings();
+    }
+    if (a === "drivedisconnect") {
+      if (!await ask("Disconnect Google Drive?", "PeakCut stops saving clips and reports to your Drive. Files already there stay in your Drive.", "Disconnect", true)) return;
+      await send("/api/drive/disconnect", {});
+      toast("Google Drive disconnected.", "ok");
+      return drawSettings();
+    }
     if (a === "appsetup") { S.setupOpen = d.p && S.setupOpen !== d.p ? d.p : ""; return drawSettings(); }
     if (a === "copytext") { await navigator.clipboard.writeText(d.t); return toast("Copied", "ok"); }
+    if (a === "agtab") { agState().tab = d.t; return loadAgents(); }
+    if (a === "agrefresh") return loadAgents();
+    if (a === "aglearn") {
+      b.disabled = true;
+      try { await api("/api/learning/refresh?days=90", {method: "POST"}); toast("Learning refreshed", "ok"); }
+      catch (e) { toast(e.message, "bad"); }
+      finally { b.disabled = false; }
+      return loadAgents();
+    }
+    if (a === "agpatrol") {
+      b.disabled = true;
+      try { await api("/api/operations/patrol", {method: "POST"}); toast("Patrol report saved", "ok"); }
+      catch (e) { toast(e.message, "bad"); }
+      finally { b.disabled = false; }
+      return loadAgents();
+    }
+    if (a === "agkitcreate") {
+      const g = agState(), val = id => ($("#" + id)?.value || "").trim();
+      const cam = val("kit_camp");
+      if (!cam) return toast("Choose a campaign first.", "bad");
+      const ownerInput = {};
+      for (const [id, key] of [["kit_name", "display_name"], ["kit_handle", "handle"], ["kit_bio", "bio"], ["kit_cta", "cta"],
+        ["kit_primary", "primary_color"], ["kit_accent", "accent_color"], ["kit_wm", "watermark_text"],
+        ["kit_tags", "hashtags"], ["kit_tpl", "template"], ["kit_layout", "layout"]]) {
+        if (val(id)) ownerInput[key] = val(id);
+      }
+      if (val("kit_caps")) ownerInput.captions = val("kit_caps") === "true";
+      b.disabled = true;
+      try {
+        await send("/api/brand-kits", {campaign_key: cam, account_id: val("kit_acc"), platform: val("kit_platform"),
+          brand_guide_text: val("kit_guide"), owner_input: ownerInput});
+        toast("Brand kit draft created. Review the fields before approval.", "ok");
+        g.kits = null; g.kitEdit = "";
+        await loadAgents();
+      } catch (err) { toast(err.message, "bad"); }
+      finally { b.disabled = false; }
+      return;
+    }
+    if (a === "agkitapprove") {
+      b.disabled = true;
+      try {
+        await send(`/api/brand-kits/${encodeURIComponent(d.id)}/approve`, {});
+        toast("Brand kit approved. The next campaign video can use its look.", "ok");
+        await loadAgents();
+      } catch (err) { toast(err.message, "bad"); }
+      finally { b.disabled = false; }
+      return;
+    }
+    if (a === "agkitapply") {
+      b.disabled = true;
+      try {
+        const r = await send(`/api/brand-kits/${encodeURIComponent(d.id)}/apply`, {account_id: d.acc || ($("#kit_acc")?.value || "")});
+        toast(r.kit?.status === "manual_setup_required" ? "Look passed to the clipper. Profile setup is manual: copy the checklist and profile text." : "Brand kit applied.", "ok");
+        await loadAgents();
+      } catch (err) { toast("Couldn't apply that brand kit: " + err.message, "bad"); }
+      finally { b.disabled = false; }
+      return;
+    }
+    if (a === "agkitpu-preview") {
+      b.disabled = true;
+      try {
+        const r = await send(`/api/brand-kits/${encodeURIComponent(d.id)}/profile-update/preview`, {account_id: d.acc || ($("#kit_acc")?.value || "")});
+        const pu = r.kit?.profile_update || {};
+        toast(pu.blocked_code ? "Preview blocked: " + (pu.blocked_reason || "permission or sign-in problem") : "Profile preview ready. Review the account and fields, then tick each change you approve.", pu.blocked_code ? "bad" : "ok");
+        await loadAgents();
+      } catch (err) { toast("Couldn't preview the profile update: " + err.message, "bad"); }
+      finally { b.disabled = false; }
+      return;
+    }
+    if (a === "agkitpu-apply") {
+      const g = agState(), k = (g.kits || []).find(x => x.id === d.id) || {};
+      const pu = k.profile_update || {};
+      const fields = Array.from(document.querySelectorAll(".pu-chk")).filter(x => x.dataset.id === d.id && x.checked).map(x => x.dataset.field);
+      if (!fields.length) return toast("Tick at least one field to approve.", "bad");
+      const acct = pu.target_account || {};
+      const names = (pu.fields || []).filter(x => fields.includes(x.field)).map(x => `${x.label}: ${x.proposed}`).join("\n");
+      if (!await ask("Update YouTube profile?", `Account: ${acct.label || "YouTube"} · ${acct.name || ""} (${acct.id || ""})\n\n${names}\n\nOnly these ticked fields are sent. A field is marked applied only after YouTube confirms it.`, "Approve and update selected fields", true)) return;
+      b.disabled = true;
+      try {
+        const r = await send(`/api/brand-kits/${encodeURIComponent(d.id)}/profile-update/apply`, {approved_fields: fields, preview_hash: d.preview, account_id: d.acc || acct.id || ""});
+        const st = r.kit?.profile_update?.status || "unknown";
+        toast(st === "applied" ? "YouTube confirmed the approved profile fields." : st === "partial" ? "Only some approved fields were confirmed. Check the result table and YouTube Studio." : "Profile update is " + st + ". Check the result table and YouTube Studio.", st === "applied" ? "ok" : "bad");
+        await loadAgents();
+      } catch (err) { toast("Couldn't update the profile: " + err.message, "bad"); await loadAgents(); }
+      finally { b.disabled = false; }
+      return;
+    }
+    if (a === "agkitedit") {
+      const g = agState();
+      g.kitEdit = g.kitEdit === d.id ? "" : d.id;
+      return drawAgents();
+    }
+    if (a === "agkiteditsave") {
+      const g = agState(), val = id => ($("#" + id)?.value || "").trim();
+      const changes = {display_name: val("ke_name"), handle: val("ke_handle"), bio: val("ke_bio"), cta: val("ke_cta"),
+        tone: val("ke_tone"), primary_color: val("ke_primary"), accent_color: val("ke_accent"),
+        watermark_text: val("ke_wm"), hashtags: val("ke_tags"), template: val("ke_tpl"), layout: val("ke_layout")};
+      if (val("ke_caps")) changes.captions = val("ke_caps") === "true";
+      b.disabled = true;
+      try {
+        await send(`/api/brand-kits/${encodeURIComponent(d.id)}/edit`, {changes, note: "edited by owner"});
+        g.kitEdit = "";
+        toast("New kit version saved for review. Old approval was cleared.", "ok");
+        await loadAgents();
+      } catch (err) { toast("Couldn't save the edit: " + err.message, "bad"); }
+      finally { b.disabled = false; }
+      return;
+    }
+    if (a === "agkitreject") {
+      b.disabled = true;
+      try {
+        await send(`/api/brand-kits/${encodeURIComponent(d.id)}/reject`, {note: "rejected by owner"});
+        toast("Brand kit rejected. It will not be used for new videos.", "ok");
+        await loadAgents();
+      } catch (err) { toast("Couldn't reject that brand kit: " + err.message, "bad"); }
+      finally { b.disabled = false; }
+      return;
+    }
+    if (a === "agbrandsave") {
+      const g = agState(), val = id => ($("#" + id)?.value || "").trim();
+      b.disabled = true;
+      try {
+        const r = await send("/api/branding", {scope: g.brandScope || "default", key: g.brandKey || "",
+          display_name: val("br_name"), handle: val("br_handle"), bio: val("br_bio"),
+          primary_color: val("br_primary"), accent_color: val("br_accent"), template: val("br_template"),
+          hashtags: val("br_tags"), link: val("br_link")}, "PUT");
+        toast("Branding profile saved.", "ok");
+        g.branding = r; g.brandingErr = "";
+        await loadAgents();
+      } catch (err) { toast(err.message, "bad"); }
+      finally { b.disabled = false; }
+      return;
+    }
+    if (a === "agbrandclear") {
+      const g = agState(), q = "scope=" + encodeURIComponent(g.brandScope || "default") + "&key=" + encodeURIComponent(g.brandKey || "");
+      if (!await ask("Clear this branding profile?", "The saved name, colours, style and hashtags for this target are removed. Your clips and accounts are not changed.", "Clear profile", true)) return;
+      b.disabled = true;
+      try {
+        await api("/api/branding?" + q, {method: "DELETE"});
+        toast("Branding profile cleared.", "ok");
+        g.branding = null;
+        await loadAgents();
+      } catch (err) { toast(err.message, "bad"); }
+      finally { b.disabled = false; }
+      return;
+    }
+    if (a === "agstart") { agState().tab = "loop"; return loadAgents(); }
+    if (a === "agrunfor") { agState().campSel = d.k || ""; agState().tab = "loop"; return loadAgents(); }
+    if (a === "agcheckcamp") {
+      b.disabled = true;
+      try {
+        const r = await send("/api/campaigns/refresh", {});
+        toast(`Campaigns checked: ${r.count} found.`, "ok");
+        S.cp.checked = r.last_checked_text || S.cp.checked; S.cp.at = 0;
+        if (S.view === "agents" && agState().tab === "overview") await loadAgents();
+        else if (S.view === "agents") await loadAgents();
+        else await loadCampaigns();
+      } catch (err) { toast(err.message, "bad"); }
+      finally { b.disabled = false; }
+      return;
+    }
+    if (a === "agviews") {
+      b.disabled = true;
+      try {
+        const r = await send("/api/analytics/refresh", {});
+        toast(r.ok ? `Checked ${r.checked} recent post${r.checked === 1 ? "" : "s"} for new views.` : (r.error || "Could not check views just now."), r.ok ? "ok" : "warn");
+      } catch (err) { toast(err.message, "bad"); }
+      finally { b.disabled = false; }
+      if (S.view === "agents") return loadAgents();
+      return drawSettings();
+    }
+    if (a === "agdrivesync") {
+      b.disabled = true;
+      try {
+        const r = await send("/api/drive/sync", {force: true});
+        toast(r.ok ? `Google Drive saved ${r.uploaded_clips} new clip${r.uploaded_clips === 1 ? "" : "s"} for ${r.date}.` : `Google Drive had a problem for ${r.date}; open Storage for the reason.`, r.ok ? "ok" : "warn");
+      } catch (err) { toast(err.message, "bad"); }
+      finally { b.disabled = false; }
+      if (S.view === "agents") return loadAgents();
+      return drawSettings();
+    }
+    if (a === "agpost") {
+      b.disabled = true;
+      try { await send(`/api/posts/${encodeURIComponent(d.id)}/${encodeURIComponent(d.a)}`, {}); toast(d.a === "now" ? "Posting now." : d.a === "cancel" ? "Post cancelled." : "Trying again now.", "ok"); }
+      catch (err) { b.disabled = false; toast(err.message, "bad"); return; }
+      b.disabled = false;
+      return loadAgents();
+    }
+    if (a === "agtokhide") { agState().newToken = ""; return drawAgents(); }
+    if (a === "agtokennew") {
+      const label = $("#ag_label")?.value.trim() || "";
+      const scopes = $$("#ag_scopes input:checked").map(x => x.value);
+      if (!scopes.length) return toast("Pick at least one permission for the token.", "bad");
+      b.disabled = true;
+      try {
+        const made = await send("/api/agents/tokens", {label, scopes});
+        agState().newToken = made.token;
+        toast("Token created. Copy it now: it cannot be shown again.", "ok");
+      } finally { b.disabled = false; }
+      return loadAgents();
+    }
+    if (a === "agrevoke") {
+      if (!await ask("Turn off this token?", "Programs using it can no longer reach Cut it by Ai With Atif. The record of what it did stays.", "Turn off", true)) return;
+      b.disabled = true;
+      try { await api(`/api/agents/tokens/${encodeURIComponent(d.id)}`, {method: "DELETE"}); toast("Token turned off.", "ok"); }
+      catch (err) { b.disabled = false; throw err; }
+      return loadAgents();
+    }
+    if (a === "agwithdraw") {
+      if (!await ask("Withdraw this auto-approval?", "The clip will not be posted unless you approve it again. The post queue checks before it uploads.", "Withdraw", true)) return;
+      b.disabled = true;
+      try { await send(`/api/approvals/${encodeURIComponent(d.id)}/withdraw`, {}); toast("Auto-approval withdrawn.", "ok"); }
+      catch (err) { b.disabled = false; throw err; }
+      return loadAgents();
+    }
+    if (a === "loopPolSave") {
+      const box = b.closest("[data-pol]"), val = k => box.querySelector(`[data-lp="${k}"]`);
+      b.disabled = true;
+      try {
+        await send(`/api/agent-loop/policy/${encodeURIComponent(d.account)}`, {
+          enabled: val("enabled").checked, min_score: +val("min_score").value, daily_cap: +val("daily_cap").value,
+          allow_campaigns: val("allow_campaigns").value, all_accounts: val("all_accounts").checked}, "PUT");
+        toast("Policy saved.", "ok");
+      } catch (err) { b.disabled = false; throw err; }
+      return loadAgents();
+    }
+    if (a === "loopToggleOld") {
+      agState().loopHide = !agState().loopHide;
+      drawAgents();
+      return;
+    }
+    if (a === "loopClear") {
+      if (!await ask("Clear finished runs?", "Finished, stopped and failed runs and their saved steps are removed. Active runs stay.", "Clear finished runs", true)) return;
+      b.disabled = true;
+      try { await send("/api/agent-loop/runs/finished", {}, "DELETE"); toast("Finished runs cleared.", "ok"); }
+      catch (err) { b.disabled = false; throw err; }
+      return loadAgents();
+    }
+    if (a === "loopRun") {
+      const extra = ($("#loop_more")?.value || "").split(/\r?\n/).map(x => x.trim()).filter(Boolean);
+      const body = {account: $("#loop_account")?.value || "", url: $("#loop_url")?.value.trim() || "",
+        job_id: $("#loop_job")?.value.trim() || "", goal: $("#loop_goal")?.value.trim() || "",
+        campaign_key: $("#loop_campaign")?.value || "", creator_id: $("#loop_creator")?.value || "",
+        urls: extra.filter(x => /^https?:\/\//i.test(x)), job_ids: extra.filter(x => !/^https?:\/\//i.test(x))};
+      if (!body.url && !body.job_id && !body.goal && !extra.length && !body.campaign_key) return toast("Give a video link, a video id or a goal so the run knows what to do.", "bad");
+      b.disabled = true;
+      try { await send("/api/agent-loop/runs", body); toast("Agent run started.", "ok"); }
+      catch (err) { b.disabled = false; throw err; }
+      return loadAgents();
+    }
+    if (a === "loopStop") {
+      if (!await ask("Stop this agent run?", "It stops between stages. Clips already made and posts already queued stay where they are.", "Stop run", true)) return;
+      b.disabled = true;
+      try { await send(`/api/agent-loop/runs/${encodeURIComponent(d.id)}/stop`, {}); toast("Run stopped.", "ok"); }
+      catch (err) { b.disabled = false; throw err; }
+      return loadAgents();
+    }
+    if (a === "loopPause") {
+      b.disabled = true;
+      try {
+        const res = await send(`/api/agent-loop/runs/${encodeURIComponent(d.id)}/pause`, {});
+        toast(res?.run?.state === "paused" ? "Run paused. Resume it when you are ready." : (res?.run?.reason || "Pausing after the current step."), "ok");
+      }
+      catch (err) { b.disabled = false; throw err; }
+      return loadAgents();
+    }
+    if (a === "loopResume") {
+      b.disabled = true;
+      try { await send(`/api/agent-loop/runs/${encodeURIComponent(d.id)}/resume`, {}); toast("Run resumed. The run goes on.", "ok"); }
+      catch (err) { b.disabled = false; throw err; }
+      return loadAgents();
+    }
+    if (a === "loopStartOk") {
+      b.disabled = true;
+      try { await send(`/api/agent-loop/runs/${encodeURIComponent(d.id)}/approve-start`, {}); toast("Start approved. The run goes on.", "ok"); }
+      catch (err) { b.disabled = false; throw err; }
+      return loadAgents();
+    }
+    if (a === "agapprove" || a === "agreject") {
+      const approve = a === "agapprove";
+      if (!approve && !await ask("Reject this clip?", "It will not be posted unless someone asks for approval again.", "Reject", true)) return;
+      const box = [...document.querySelectorAll("[data-anote]")].find(x => x.dataset.anote === d.id);
+      const note = box ? box.value : "";
+      b.disabled = true;
+      try {
+        await send(`/api/approvals/${encodeURIComponent(d.id)}/${approve ? "approve" : "reject"}`, {note});
+        toast(approve ? "Approved. The clip can be posted now." : "Rejected.", "ok");
+      } catch (err) { b.disabled = false; throw err; }
+      return loadAgents();
+    }
     if (a === "appsave") {
       await send("/api/apps", {platform: d.p, client_id: $("#app_id").value, client_secret: $("#app_secret").value, config_id: $("#app_config")?.value ?? null, open: $("#app_open")?.checked ?? null}, "PUT");
       S.setupOpen = ""; S.status = await api("/api/status"); toast("Saved. People can connect now.", "ok"); return drawSettings();
@@ -7352,6 +9061,7 @@ $("#main").addEventListener("scroll", () => $(".topbar").classList.toggle("stuck
   Promise.all([loadMyCamps(), loadTpls()]).then(() => { drawShell(); drawCampBar(); if (S.view === "campaigns") drawCampView(); if (creator() && S.ctab === "campaign") drawCreatorForm(); if ($("#add")) drawAdd(S.view === "overview" ? "hero" : "compact"); });
   setInterval(async () => { try { S.status = await api("/api/status"); drawShell(); if (S.view === "overview") drawOverview(); checkNew(); checkRelease(); } catch {} }, 15000);
   setInterval(() => { if (S.view === "schedule" && !document.hidden && !$("#formdlg").open && !$("#schdlg").open) loadSchedule(); }, 30000);   // posts going out, views coming in
+  setInterval(() => { const g = agState(); if (S.view === "agents" && !document.hidden && ["overview", "publishing", "analytics"].includes(g.tab) && Date.now() - (g.at || 0) > 9000) loadAgents(true); }, 12000);   // the agent screens follow new runs, posts and views
   if (S.view !== "overview" && S.view !== "discover") Promise.all([loadFamous(), loadLive()]).then(drawShell);
   setInterval(() => { if (!document.hidden && S.view !== "overview" && S.view !== "discover") Promise.all([loadFamous(), loadLive()]).then(drawShell); }, 180000);
 })();

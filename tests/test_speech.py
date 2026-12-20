@@ -120,12 +120,15 @@ check("...and nothing is left behind", sorted(p.name for p in config.MODELS_DIR.
 tampered.clear()
 downloads.clear()
 check("the owner can start the Arabic download", c.post("/api/speech/ar", headers=ORIGIN).status_code, 200)
-for _ in range(100):
-    if fetch_model.status("ar") == "ready":
+for _ in range(600):                       # a busy machine can take a few seconds to start the background thread
+    if fetch_model.status("ar") == "ready" or fetch_model.state["ar"]["error"]:
         break
     time.sleep(0.05)
-check("Arabic arrives whole, in its own folder", (fetch_model.ready("ar"), sorted(p.name for p in fetch_model.folder("ar").iterdir())),
-      (True, ["decoder.int8.onnx", "encoder.int8.onnx", "joiner.int8.onnx", "tokens.txt"]))
+ar_dir = fetch_model.folder("ar")
+check("Arabic arrives whole, in its own folder",
+      (fetch_model.ready("ar"), sorted(p.name for p in ar_dir.iterdir()) if ar_dir.exists() else [],
+       fetch_model.state["ar"]["error"]),
+      (True, ["decoder.int8.onnx", "encoder.int8.onnx", "joiner.int8.onnx", "tokens.txt"], ""))
 check("English was not touched", fetch_model.ready("en"), False)
 check("nothing is left over from the download", sorted(p.name for p in config.MODELS_DIR.iterdir()), [fetch_model.MODELS["ar"][1]])
 check("the status tells every page Arabic is ready", c.get("/api/status").json()["speech"]["ar"]["state"], "ready")

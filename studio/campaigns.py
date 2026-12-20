@@ -7,16 +7,30 @@ Joining a campaign happens on their site; here a campaign can be set on a creato
 
 A campaign's own page adds its full description and how much brief there is (how many rules, requirements and
 reference files). The rules and files themselves are only shown to people who joined, so they are not read here;
-the creator's Campaign tab has room to paste them."""
+the creator's Campaign tab has room to paste them.
+
+The list is also refreshed by itself, in the background, every 30 minutes while PeakCut runs, so discovery does
+not wait for a person or an agent to ask. The time of the last check is kept in campaigns_refresh.json.
+
+    PEAKCUT_CAMPAIGN_REFRESH=0          never refresh in the background
+    PEAKCUT_CAMPAIGN_REFRESH_EVERY=1800 seconds between background refreshes (minimum 60)
+"""
 import json
 import re
+import threading
+import time
 
-from . import creators, discover, profiles
+from . import config, creators, discover, profiles
 
 SOURCE = "Content Rewards"
 URL = "https://contentrewards.com/c/discover/clipping"
 PAGE = "https://contentrewards.com/c/campaigns/"
 KEEP_FOR = 1800
+ON = config.env("PEAKCUT_CAMPAIGN_REFRESH", "1") != "0"
+try:
+    EVERY = max(60, int(config.env("PEAKCUT_CAMPAIGN_REFRESH_EVERY") or KEEP_FOR))
+except ValueError:
+    EVERY = KEEP_FOR
 PLATFORMS = {"tiktok": "TikTok", "instagram": "Instagram", "youtube": "YouTube", "x": "X", "facebook": "Facebook", "snapchat": "Snapchat"}
 _UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 _CTRL = re.compile(r"[\x00-\x1f\x7f]+")
@@ -209,4 +223,123 @@ def _fetch() -> list:
 
 
 def listing() -> list:
-    return discover._shared("campaigns", KEEP_FOR, _fetch, stale_ok=True)
+    return discover._shared("campaigns", KEEP_FOR, _fetched, stale_ok=True)
+
+
+# ---------------------------------------------------------------- background refresh and last-checked time
+_state_file = lambda: config.DATA_DIR / "campaigns_refresh.json"      # noqa: E731
+_state = {"checked_at": 0.0, "attempted_at": 0.0, "count": 0, "ok": False, "error": ""}
+_state_lock = threading.RLock()
+_started = False
+_loaded = False
+
+
+def _iso(ts: float) -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(ts)) if ts else ""
+
+
+def _load_state():
+    """Read what the last check was from disk, so it is still known after a restart."""
+    global _loaded
+    if _loaded:
+        return
+    _loaded = True
+    try:
+        raw = json.loads(_state_file().read_text(encoding="utf-8"))
+        if isinstance(raw, dict):
+            for k in _state:
+                if k in raw:
+                    _state[k] = raw[k]
+    except (OSError, ValueError):
+        pass
+
+
+def _save_state():
+    f = _state_file()
+    try:
+        tmp = f.with_name(f.name + ".tmp")
+        tmp.write_text(json.dumps(_state, indent=1), encoding="utf-8")
+        tmp.replace(f)
+    except OSError:
+        pass                       # a check still works when the folder is read-only
+
+
+def _remember(count: int = None, error: str = None):
+    """Store when the list was last checked, and when it was last tried."""
+    with _state_lock:
+        _load_state()
+        now = time.time()
+        _state["attempted_at"] = now
+        if error is None:
+            _state.update(checked_at=now, count=int(count or 0), ok=True, error="")
+        else:
+            _state.update(ok=False, error=error[:200])
+        _save_state()
+
+
+def _fetched() -> list:
+    """Fetch the list now and store the time it was checked."""
+    try:
+        rows = _fetch()
+    except Exception as e:  # noqa: BLE001 - the stored time says the check failed, and the error is kept in plain words
+        _remember(error=str(e) or e.__class__.__name__)
+        raise
+    _remember(len(rows))
+    return rows
+
+
+def status() -> dict:
+    """When the campaign list was last checked, and whether that check worked."""
+    with _state_lock:
+        _load_state()
+        s = dict(_state)
+    return {"last_checked": s["checked_at"], "last_checked_text": _iso(s["checked_at"]),
+            "last_attempt": s["attempted_at"], "last_attempt_text": _iso(s["attempted_at"]),
+            "count": s["count"], "ok": bool(s["ok"]), "error": s["error"],
+            "enabled": ON, "every": EVERY}
+
+
+def refresh(now: float = None) -> dict:
+    """Check Content Rewards now (not from the cache) and keep the fresh list for the pages and tools."""
+    try:
+        rows = _fetch()
+    except Exception as e:  # noqa: BLE001
+        _remember(error=str(e) or e.__class__.__name__)
+        return {**status(), "ok": False}
+    ts = now if now is not None else time.time()
+    with _state_lock:
+        _load_state()
+        _state.update(checked_at=ts, attempted_at=ts, count=len(rows), ok=True, error="")
+        _save_state()
+    discover._cache["campaigns"] = (time.time(), rows)
+    return status()
+
+
+def check(force: bool = False) -> dict:
+    """Refresh if the last try is old enough (or force is true). One check at a time."""
+    if not ON and not force:
+        return status()
+    with _state_lock:
+        _load_state()
+        now = time.time()
+        if not force and _state["attempted_at"] and now - _state["attempted_at"] < EVERY:
+            return status()
+        _state["attempted_at"] = now
+    return refresh()
+
+
+def start():
+    """Refresh the list in the background every 30 minutes for as long as PeakCut runs. Called once at startup."""
+    global _started
+    if not ON or _started:
+        return
+    _started = True
+
+    def loop():
+        while True:
+            try:
+                check()
+            except Exception:  # noqa: BLE001 - the next turn tries again
+                pass
+            time.sleep(EVERY)
+    threading.Thread(target=loop, daemon=True, name="campaign-refresh").start()

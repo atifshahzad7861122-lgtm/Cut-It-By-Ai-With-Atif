@@ -205,6 +205,13 @@ def _sample_cam_quiet():
         return None
 
 
+def choices() -> list:
+    """Every style a branding profile can pick: ready-made first, then the account's own."""
+    d = _read()
+    return ([{"id": t["id"], "name": t["name"], "builtin": True} for t in BUILTIN]
+            + [{"id": t["id"], "name": t["name"], "builtin": False} for t in d["list"]])
+
+
 def default_id(d=None) -> str:
     d = d or _read()
     ids = {t["id"] for t in d["list"]} | set(_BY_ID)

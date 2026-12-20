@@ -9,6 +9,20 @@ import contextlib
 import contextvars
 
 _uid = contextvars.ContextVar("peakcut_uid", default=None)
+_rid = contextvars.ContextVar("peakcut_request_id", default="")
+
+
+def request_id() -> str:
+    """The correlation id of the web request or background task, or '' when there is none."""
+    return _rid.get() or ""
+
+
+def set_request_id(rid: str):
+    return _rid.set(str(rid or "")[:40])
+
+
+def reset_request_id(token) -> None:
+    _rid.reset(token)
 
 
 class NoUser(RuntimeError):

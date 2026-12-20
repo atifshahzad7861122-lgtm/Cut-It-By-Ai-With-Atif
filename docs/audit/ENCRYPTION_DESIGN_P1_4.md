@@ -1,7 +1,8 @@
 # P1.4 — OAuth Token Encryption: Architecture and Key Recovery
 
-Status: **design only, not implemented.** The owner approved Fernet (`cryptography`) as the technology.
-That approval does not authorise implementation. Nothing in this document has been executed.
+Status: **implemented in Phase 1 (P1.4)** on `feat/phase1-correctness`, and run by the gate. The owner
+approved Fernet (`cryptography`) as the technology. Results per test group are in §11; the Linux-only paths
+that were not run stay marked BLOCKED there.
 
 Scope: `studio/accounts.py` token storage, the key hierarchy, migration of existing plaintext,
 failure semantics, and the rules that keep agents away from credentials.
@@ -177,8 +178,8 @@ include the token, the ciphertext, the key or a file path containing a secret.
 | 2 | Wrong key rejected (kid mismatch), file untouched | same | all |
 | 3 | Missing key with ciphertext → hard error, no generation | same | all |
 | 4 | Key loss → account `needs_reconnect`, app keeps running | same | all |
-| 5 | DPAPI protect/unprotect and recovery | same | **Windows only — BLOCKED until run** |
-| 6 | External secret via env and via file | same | Linux/Docker preferred; **BLOCKED for the Linux path**, logic testable on Windows |
+| 5 | DPAPI protect/unprotect and recovery | same | Windows only — **PASS on Windows** (§11) |
+| 6 | External secret via env and via file | same | **PASS** for the env and file paths on Windows (§11); the Linux-only no-DPAPI path is **BLOCKED** (not run here) |
 | 7 | Legacy plaintext migrates; backup exists; no plaintext remains | same | all |
 | 8 | Migration interrupted before replace → original intact | same | all |
 | 9 | Leftover temp file ignored; atomic replace recovery | same | all |

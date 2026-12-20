@@ -10,7 +10,9 @@ from pathlib import Path
 
 import json
 
-from . import accounts, alerts, config, creators, ctx, jobs, live
+import sqlalchemy as sa
+
+from . import accounts, alerts, config, creators, ctx, db, errors as error_types, events, idempotency, jobs, live, safety, workflow
 
 _lock = threading.RLock()
 _FILE = config.DATA_DIR / "posts.json"
@@ -204,6 +206,34 @@ def _save():
         tmp.replace(_FILE)
 
 
+def mark_rules_stale(campaign_key: str, version: int, rules_hash: str, user: str = None) -> int:
+    """After a campaign rule change: waiting posts for that campaign ask for a new review before they go out."""
+    key = str(campaign_key or "")
+    if not key:
+        return 0
+    changed = 0
+    with _lock:
+        for p in _posts:
+            if p.get("campaign") != key or (user and p.get("user") != user):
+                continue
+            if p.get("status") in ("scheduled", "failed", "dry_run"):
+                p.update(rules_stale=True, rules_version=int(version), rules_hash=str(rules_hash),
+                         error="Campaign rules changed. Review this clip against the new rules before posting.",
+                         error_code="APPROVAL_REQUIRED")
+                if p.get("status") == "dry_run":
+                    p["status"] = "scheduled"
+                    p["due_at"] = time.time() + 30
+                    p["dry_run"] = False
+                changed += 1
+        if changed:
+            try:
+                _save()
+                ctx.bump(user or '')
+            except Exception:  # noqa: BLE001 - keep the queue as it was if this process may not write it
+                pass
+    return changed
+
+
 def forget(uid: str):
     """Drop everything queued or recorded for a deleted account, so nothing is posted or retried for it any more."""
     with _lock:
@@ -290,6 +320,7 @@ def enqueue(job, clip, account_ids, now=False, at=None, day=None, gap_min=None, 
                  "account": aid, "account_name": acc["name"], "platform": acc["platform"], "status": "scheduled",
                  "due_at": due, "created": time.time(), "title": clip.get("title") or clip.get("hook") or "Clip",
                  "score": clip.get("score", 0), "tries": 0, "url": "", "remote_id": "", "error": None, "views": None,
+                 "error_code": "", "artifact_id": clip.get("artifact_id") or workflow.artifact_id_for(job, clip),
                  "now": bool(now)}     # "Post now" was pressed: it goes out even while posting is paused
             _posts.append(p)
             made.append(p)
@@ -330,6 +361,7 @@ def _caption(clip, creator):
 
 
 _yt_pause = [0.0]          # YouTube posts wait until this time (the app's daily allowance from Google is used up)
+APPROVAL_WAIT = 600        # a post with no approval is looked at again in ten minutes
 
 
 def _pacific_zone():
@@ -350,14 +382,86 @@ def _pacific_midnight():
     return (now.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)).timestamp()
 
 
+class _UploadFailed(Exception):
+    """Wraps an upload exception so the outer catch can record the attempt safely."""
+
+    def __init__(self, original):
+        super().__init__(str(original))
+        self.original = original
+
+
+def _attempt_start(p, artifact_id, run_id, approval_id, acc, pkey, attempt_id):
+    try:
+        with db.engine.begin() as c:
+            c.execute(db.publish_attempts.insert().values(
+                id=attempt_id, user_id=str(p.get("user") or "")[:40], run_id=str(run_id or "")[:48],
+                artifact_id=str(artifact_id or "")[:48], post_id=str(p.get("id") or "")[:40],
+                platform=str(acc.get("platform") or "")[:20], account=str(p.get("account") or "")[:60],
+                approval_id=str(approval_id or "")[:24], idempotency_key=str(pkey or "")[:160],
+                state="started", started_at=time.time()))
+    except Exception:  # noqa: BLE001 - the attempt record must not stop publishing, the approval check already ran
+        pass
+
+
+def _attempt_finish(attempt_id, state, *, remote_id="", response_status=None, response=None,
+                    error_code="", error_message=""):
+    if not attempt_id:
+        return
+    try:
+        with db.engine.begin() as c:
+            c.execute(sa.update(db.publish_attempts).where(db.publish_attempts.c.id == attempt_id).values(
+                state=str(state)[:16], remote_id=str(remote_id or "")[:160], response_status=response_status,
+                error_code=str(error_code or "")[:40], error_message=str(error_message or "")[:400],
+                response=json.dumps(response or {}, default=str)[:4000], finished_at=time.time()))
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _apply_publish_result(p, acc, title, result, replayed=False):
+    rid, url = result.get("remote_id", ""), result.get("url", "")
+    if acc.get("platform") == "youtube":
+        p.update(status="posting", processing=True, uploaded_at=p.get("uploaded_at") or time.time(),
+                 remote_id=rid, url=url, error=None, error_code="")
+    else:
+        p.update(status="posted", posted_at=p.get("posted_at") or time.time(), remote_id=rid, url=url,
+                 error=None, error_code="")
+        if not replayed:
+            creators.log(p.get("creator"), f"Posted to {acc.get('name')}: {title}")
+
+
+def _advance_publish_state(job, artifact_id, p):
+    if not job:
+        return
+    workflow.advance_job(job, "APPROVED", artifact_id=artifact_id, message="Clip approved")
+    workflow.advance_job(job, "PUBLISH_PENDING", artifact_id=artifact_id, message="Publishing started")
+    if p.get("status") == "posted":
+        workflow.advance_job(job, "PUBLISHED", artifact_id=artifact_id, message="Published")
+        workflow.advance_job(job, "COMPLETED", artifact_id=artifact_id, message="Workflow completed")
+
+
 def _post(p):
+    from . import approvals      # imported here: approvals reads jobs, which this module also uses
+    job = jobs.get(p["job"])
+    clip = next((c for c in job["clips"] if c["id"] == p["clip"]), None) if job else None
+    if job and clip:
+        # Nothing is uploaded without the owner's approval of this clip, as it is now, for this account. A post
+        # that fails this check stays in the queue and asks again later, so approving it afterwards lets it go out
+        # without being added again. A post whose clip is gone falls through to the plain "no longer exists" error.
+        ok, why = approvals.can_publish(p["job"], p["clip"], user=p.get("user"), account=p.get("account"))
+        if not ok:
+            p.update(status="scheduled", due_at=time.time() + APPROVAL_WAIT, error=f"Not posted: {why}",
+                     error_code="APPROVAL_REQUIRED")
+            _save()
+            _mirror(p)
+            return
     if p.get("platform") == "youtube" and time.time() < _yt_pause[0]:
         p.update(due_at=_yt_pause[0] + 60)
         _save()
         return
-    job = jobs.get(p["job"])
-    clip = next((c for c in job["clips"] if c["id"] == p["clip"]), None) if job else None
     acc = accounts.get(p["account"])
+    attempt_id = ""
+    pkey = ""
+    pscope = "publish"
     try:
         if clip and clip.get("status") in ("queued", "rendering"):
             # the clip is being made again with new changes: post the new version once it's ready
@@ -369,61 +473,155 @@ def _post(p):
         if not acc:
             raise RuntimeError("That account was disconnected.")
         path = Path(job["dir"]) / "clips" / clip["file"]
+        if not path.is_file():                     # gone from this computer: fetch the copy saved to Google Drive
+            from . import drive
+            path = drive.ensure_local(p.get("user") or ctx.uid(), job["id"], clip["id"], clip["file"], job["dir"]) or path
         creator = creators.get(job["creator"]) or dict(creators.DEFAULTS, name="clips")
         title, cap = clip.get("title") or clip.get("hook") or "Clip", _caption(clip, creator)
-        if acc["platform"] == "youtube":
-            rid, url = accounts.youtube_upload(acc, path, title, cap + "\n\n#Shorts", clip.get("hashtags", []), creator["privacy"])
-        elif acc["platform"] == "instagram":
-            rid, url = accounts.instagram_upload(acc, path, f"{title}\n\n{cap}", job["id"])
-        elif acc["platform"] == "tiktok":
-            rid, url = accounts.tiktok_upload(acc, path, f"{title}\n\n{cap}", creator["privacy"])
-        else:
-            raise RuntimeError("That kind of account is no longer supported.")
-        if acc["platform"] == "youtube":
-            # the file is there, but YouTube still processes it (its link shows "processing" until then): the post
-            # stays "posting" and becomes "posted" once YouTube says it's ready to watch (_processing below)
-            p.update(status="posting", processing=True, uploaded_at=time.time(), remote_id=rid, url=url, error=None)
-        else:
-            p.update(status="posted", posted_at=time.time(), remote_id=rid, url=url, error=None)
-            creators.log(p["creator"], f"Posted to {acc['name']}: {title}")
-    except Exception as e:  # noqa: BLE001
-        if "quotaExceeded" in str(e) or "dailyLimitExceeded" in str(e):
+        # Remember the artifact identity/hash for this publish (also needed by the idempotency key).
+        rec = workflow.record_clip_artifact(job, clip)
+        aid, ahash = rec.get("artifact_id", ""), rec.get("artifact_hash", "")
+        p["artifact_id"] = aid
+        approval = approvals.state(p["job"], p["clip"], user=p.get("user"), account=p.get("account")) or {}
+        approval_id = str(approval.get("id") or "")
+        run = workflow.ensure_run_for_job(job, user_id=p.get("user") or ctx.uid())
+        run_id = (run or {}).get("id") or workflow.run_id_for(job)
+        if safety.dry_run_mode():
+            p.update(status="dry_run", dry_run=True, remote_id="", url="", error=None, error_code="",
+                     dry_run_at=time.time(), planned={"platform": acc["platform"], "account": acc.get("name", ""),
+                                                       "title": title, "artifact_id": aid, "artifact_hash": ahash})
+            events.emit("external_call_finished", user_id=p.get("user", ""), run_id=run_id, artifact_id=aid,
+                        error_code="", detail=f"Dry run: {acc['platform']} publish planned, nothing sent")
+            _save()
+            _mirror(p)
+            return
+        pkey = idempotency.make_key("publish", p.get("id"), p.get("job"), p.get("clip"), p.get("account"),
+                                    approval_id, aid, ahash)
+        claim = idempotency.claim(pscope, pkey, user_id=p.get("user", ""), run_id=run_id, artifact_id=aid,
+                                  reclaim_stale=False)
+        cstate = claim.get("state")
+        if cstate == "succeeded":
+            res = claim.get("result") or {}
+            _apply_publish_result(p, acc, title, res, replayed=True)
+            _advance_publish_state(job, aid, p)
+            events.emit("external_call_finished", user_id=p.get("user", ""), run_id=run_id, artifact_id=aid,
+                        attempt_id=claim.get("attempt_id", ""), error_code="",
+                        detail=f"Reused saved {acc['platform']} publish result; nothing sent again")
+            _save()
+            _mirror(p)
+            return
+        if cstate in ("unknown", "in_progress") and not claim.get("claimed"):
+            msg = ("A previous publish attempt may have reached the platform. Check the account before retrying."
+                   if cstate in ("unknown", "in_progress") else "Publishing is busy. Try again later.")
+            p.update(status="failed", error=msg, error_code="NON_RETRYABLE_ERROR", unknown_outcome=True)
+            events.emit("external_call_finished", user_id=p.get("user", ""), run_id=run_id, artifact_id=aid,
+                        attempt_id=claim.get("attempt_id", ""), error_code="NON_RETRYABLE_ERROR", detail=msg)
+            _save()
+            _mirror(p)
+            return
+        attempt_id = claim.get("attempt_id") or idempotency.new_attempt_id()
+        _attempt_start(p, aid, run_id, approval_id, acc, pkey, attempt_id)
+        events.emit("external_call_started", user_id=p.get("user", ""), run_id=run_id, artifact_id=aid,
+                    attempt_id=attempt_id, detail=f"Starting {acc['platform']} publish")
+        try:
+            if acc["platform"] == "youtube":
+                rid, url = accounts.youtube_upload(acc, path, title, cap + "\n\n#Shorts", clip.get("hashtags", []), creator["privacy"])
+            elif acc["platform"] == "instagram":
+                rid, url = accounts.instagram_upload(acc, path, f"{title}\n\n{cap}", job["id"])
+            elif acc["platform"] == "tiktok":
+                rid, url = accounts.tiktok_upload(acc, path, f"{title}\n\n{cap}", creator["privacy"])
+            else:
+                raise RuntimeError("That kind of account is no longer supported.")
+        except Exception as upload_err:  # noqa: BLE001
+            raise _UploadFailed(upload_err) from upload_err
+        processing = acc["platform"] == "youtube"
+        result = {"remote_id": rid, "url": url, "platform": acc["platform"], "processing": processing}
+        idempotency.finish(pscope, pkey, "succeeded", result=result, result_ref=str(rid or ""), attempt_id=attempt_id)
+        _attempt_finish(attempt_id, "succeeded", remote_id=rid, response_status=200, response=result)
+        _apply_publish_result(p, acc, title, result)
+        _advance_publish_state(job, aid, p)
+        events.emit("external_call_finished", user_id=p.get("user", ""), run_id=run_id, artifact_id=aid,
+                    attempt_id=attempt_id, error_code="", detail=f"{acc['platform']} publish finished")
+    except _UploadFailed as wrapped:
+        e = wrapped.original
+        code = error_types.classify_exception(e)
+        detail = error_types.safe_message(e)
+        ambiguous = error_types.is_ambiguous_external_error(e)
+        events.emit("external_call_finished", user_id=p.get("user", ""), run_id=workflow.run_id_for(job) if job else "",
+                    artifact_id=p.get("artifact_id", ""), attempt_id=attempt_id, error_code=code,
+                    detail="Publish outcome is unknown after a timeout" if ambiguous else f"Publish failed: {detail}")
+        if pkey:
+            if ambiguous:
+                idempotency.finish(pscope, pkey, "unknown", result={"error_code": code}, attempt_id=attempt_id)
+            else:
+                idempotency.finish(pscope, pkey, "failed", result={"error_code": code}, attempt_id=attempt_id)
+        if ambiguous:
+            _attempt_finish(attempt_id, "unknown", error_code=code, error_message=detail)
+            p.update(status="failed", error_code=code, unknown_outcome=True,
+                     error="The platform may have received this post before the timeout. Check the account before retrying.")
+            _save()
+            _mirror(p)
+            return
+        text = str(e)
+        quota = "quotaExceeded" in text or "dailyLimitExceeded" in text
+        upload_limit = ("uploadLimitExceeded" in text or "exceeded the number of videos" in text) and p.get("waited", 0) < 3
+        _attempt_finish(attempt_id, "failed", error_code="RATE_LIMITED" if quota or upload_limit else code,
+                        error_message=detail)
+        if quota:
             # the app's own daily allowance from Google (every channel together) is used up: every YouTube post waits
             # until it resets (midnight Pacific time), then goes out in order. Nothing fails.
             reset = _pacific_midnight()
             if reset is None:
-                # no timezone database: wait an hour and look again rather than using a made-up hour that could be
-                # an hour or two out (daylight saving)
                 _yt_pause[0] = time.time() + 3600
-                p.update(status="scheduled", due_at=_yt_pause[0],
+                p.update(status="scheduled", due_at=_yt_pause[0], error_code="RATE_LIMITED",
                          error="YouTube's daily upload allowance is used up. It will try again in an hour.")
                 _save()
                 _mirror(p)
                 return
             _yt_pause[0] = reset
-            p.update(status="scheduled", due_at=_yt_pause[0] + 60,
+            p.update(status="scheduled", due_at=_yt_pause[0] + 60, error_code="RATE_LIMITED",
                      error="YouTube's daily upload allowance is used up. It will post after it resets.")
             _save()
             _mirror(p)
             return
-        if ("uploadLimitExceeded" in str(e) or "exceeded the number of videos" in str(e)) and p.get("waited", 0) < 3:
+        if upload_limit:
             # YouTube's own limit on how many videos this channel may upload in a day: trying again in 10 minutes
             # only fails again, so this clip waits for tomorrow (up to three days), and the card says why.
             p["waited"] = p.get("waited", 0) + 1
             lt = time.localtime(time.time() + 86400)
-            p.update(status="scheduled", due_at=time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, 9, 0, 0, 0, 0, -1)),
+            p.update(status="scheduled", error_code="RATE_LIMITED",
+                     due_at=time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, 9, 0, 0, 0, 0, -1)),
                      error="YouTube's daily upload limit for this channel was reached. It will post tomorrow.")
             _save()
             _mirror(p)
             return
         p["tries"] += 1
-        p["error"] = str(e)[-300:]
-        if p["tries"] < 3 and clip and acc:
+        p["error"] = detail
+        p["error_code"] = code
+        if error_types.is_retryable(code) and p["tries"] < 3 and clip and acc:
             p.update(status="scheduled", due_at=time.time() + 600)  # try again in 10 minutes
+            events.emit("retry_scheduled", user_id=p.get("user", ""), run_id=workflow.run_id_for(job) if job else "",
+                        artifact_id=p.get("artifact_id", ""), attempt_id=attempt_id, error_code=code,
+                        detail=f"Publish retry scheduled (try {p['tries']} of 3)")
         else:
             p["status"] = "failed"
             creators.log(p["creator"], f"Post failed on {p['account_name']}: {p['error']}")
             alerts.notify(f"post failed on {p['account_name']} ({p['title']}): {p['error'][:200]}", kind="post")
+            events.emit("workflow_failed", user_id=p.get("user", ""), run_id=workflow.run_id_for(job) if job else "",
+                        artifact_id=p.get("artifact_id", ""), attempt_id=attempt_id, error_code=code,
+                        detail=f"Publish failed on {acc.get('name', '')}: {detail}")
+    except Exception as e:  # noqa: BLE001
+        code = error_types.classify_exception(e)
+        detail = error_types.safe_message(e)
+        p["tries"] = p.get("tries", 0) + 1
+        p["error"] = detail
+        p["error_code"] = code
+        if p["tries"] < 3 and error_types.is_retryable(code) and jobs.get(p["job"]):
+            p.update(status="scheduled", due_at=time.time() + 600)
+        else:
+            p["status"] = "failed"
+            creators.log(p.get("creator"), f"Post failed on {p.get('account_name')}: {p['error']}")
+            alerts.notify(f"post failed on {p.get('account_name')} ({p.get('title')}): {p['error'][:200]}", kind="post")
     _save()
     _mirror(p)
 
@@ -571,6 +769,24 @@ def _stats():
         time.sleep(1800)
 
 
+def refresh_views(user: str = None) -> dict:
+    """Ask the platforms for fresh view counts on this user's recent posts now (the loop also does this every 30 min)."""
+    uid = user or ctx.uid()
+    checked, reported, problem = 0, 0, ""
+    with ctx.as_user(uid):
+        recent = [p for p in _mine() if p["status"] == "posted"
+                  and time.time() - (p.get("posted_at") or 0) < 14 * 86400]
+        checked = len(recent)
+        if recent:
+            try:
+                _stats_for(recent)
+            except Exception as e:  # noqa: BLE001 - one platform's error must not stop the page
+                problem = str(e)[:160] or e.__class__.__name__
+            _save()
+        reported = sum(1 for p in recent if p.get("views") is not None)
+    return {"ok": not problem, "checked": checked, "posts_reported": reported, "error": problem}
+
+
 def cancel(pid):
     with _lock:
         p = next((p for p in _mine() if p["id"] == pid), None)
@@ -607,9 +823,13 @@ def reschedule(pid, due_at, expected_due_at):
 def retry(pid):
     with _lock:
         p = next((p for p in _mine() if p["id"] == pid), None)
-        if not p or p["status"] not in ("failed", "cancelled"):
+        if not p or p["status"] not in ("failed", "cancelled", "dry_run"):
             raise ValueError("Only failed or cancelled posts can be retried.")
-        p.update(status="scheduled", due_at=time.time(), tries=0, error=None)
+        if p.get("unknown_outcome"):
+            raise ValueError("The platform may already have this post from an unknown upload outcome. Check the "
+                             "account first; PeakCut will not send it again automatically.")
+        p.update(status="scheduled", due_at=time.time(), tries=0, error=None, error_code="",
+                 dry_run=False, unknown_outcome=False)
         _save()
     _mirror(p)
 
@@ -646,6 +866,16 @@ def waiting() -> int:
 def posted() -> int:
     """How many of the signed-in user's posts have gone out: the sidebar turns its dot green when this grows."""
     return sum(1 for p in _mine() if p["status"] == "posted")
+
+
+def queue(limit: int = 50) -> list:
+    """This account's posts: waiting ones by when they go out, the rest by when they went out."""
+    names = {c["id"]: c["name"] for c in creators.all_creators()}
+    rows = _mine()
+    waiting_rows = sorted((p for p in rows if p["status"] in OPEN), key=lambda p: p["due_at"])
+    rest = sorted((p for p in rows if p["status"] not in OPEN),
+                  key=lambda p: -(p.get("posted_at") or p.get("due_at") or 0))
+    return [_row(p, names) for p in (waiting_rows + rest)[:max(1, min(int(limit or 50), 200))]]
 
 
 def _row(p, names) -> dict:
@@ -743,6 +973,33 @@ def digest_text() -> str:
     return "\n".join(lines)
 
 
+def _mark_interrupted_attempts():
+    """A started publish attempt without a result is unknown, never retried blindly."""
+    now = time.time()
+    interrupted = []
+    try:
+        with db.engine.begin() as c:
+            rows = c.execute(sa.select(db.publish_attempts).where(db.publish_attempts.c.state == "started")).all()
+            for r in rows:
+                m = r._mapping
+                c.execute(sa.update(db.publish_attempts).where(db.publish_attempts.c.id == m["id"]).values(
+                    state="unknown", error_code="NON_RETRYABLE_ERROR",
+                    error_message="The studio closed during this upload; check the account before retrying.",
+                    finished_at=now))
+                if m["idempotency_key"]:
+                    c.execute(sa.update(db.idempotency_keys).where(
+                        db.idempotency_keys.c.scope == "publish", db.idempotency_keys.c.key == m["idempotency_key"],
+                        db.idempotency_keys.c.state == "in_progress").values(
+                        state="unknown", result=json.dumps({"error_code": "NON_RETRYABLE_ERROR"}), updated_at=now))
+                interrupted.append(m)
+    except Exception:  # noqa: BLE001 - the database may not be ready in an old test copy
+        return
+    for m in interrupted:
+        events.emit("external_call_finished", user_id=m["user_id"], run_id=m["run_id"],
+                    artifact_id=m["artifact_id"], attempt_id=m["id"], error_code="NON_RETRYABLE_ERROR",
+                    detail="Publish attempt interrupted by restart; outcome unknown")
+
+
 def start():
     global _loop_ok
     try:
@@ -756,8 +1013,10 @@ def start():
         _assert_owner()
         for p in _posts:
             if p["status"] == "posting" and not p.get("processing"):  # interrupted mid-upload last time
-                p.update(status="failed", error="The studio closed during this upload. Check the account, then retry.")
+                p.update(status="failed", error_code="NON_RETRYABLE_ERROR", unknown_outcome=True,
+                         error="The studio closed during this upload. Check the account before retrying.")
         _save()
+    _mark_interrupted_attempts()
     jobs.on_clip_ready.append(on_clip_ready)
     threading.Thread(target=_run, daemon=True).start()
     threading.Thread(target=_stats, daemon=True).start()

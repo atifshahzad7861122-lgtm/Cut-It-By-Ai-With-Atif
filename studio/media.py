@@ -1,6 +1,7 @@
 """Getting video in: link download, probing, audio extraction, loudness."""
 import json
 import re
+import shutil
 import subprocess
 import time
 from pathlib import Path
@@ -131,11 +132,22 @@ class _Quiet:
     def error(self, m): pass
 
 
+def _js_runtimes() -> dict:
+    """JavaScript engines yt-dlp may use to unlock YouTube links: Deno by default, plus Node or Bun when this
+    computer has them. A machine with none of them still works, the same as before."""
+    out = {"deno": {}}
+    for name in ("node", "bun"):
+        if shutil.which(name):
+            out[name] = {}
+    return out
+
+
 def _ydl(opts):
     import yt_dlp
     # a channel or playlist link is answered as "a list" straight away, never walked video by video
     return yt_dlp.YoutubeDL({"noplaylist": True, "quiet": True, "no_warnings": True, "logger": _Quiet(),
                              "extract_flat": "in_playlist", "playlistend": 1, "socket_timeout": 20,
+                             "js_runtimes": _js_runtimes(),
                              "concurrent_fragment_downloads": 4, **opts})
 
 
@@ -361,22 +373,42 @@ def download_audio(url: str, job_dir: Path, on_progress=None, start=None, end=No
         from yt_dlp.utils import download_range_func
         opts["download_ranges"] = download_range_func(None, [(max(0.0, float(start or 0)), float(end) if end else float("inf"))])
 
+    # The same download request returns the finished file instead of fetching it twice.
+    from . import idempotency
+    dkey = idempotency.make_key("download", url, start or 0, end or "", str(job_dir))
+    claim = idempotency.claim("download", dkey)
+    if claim.get("state") == "succeeded":
+        got = Path(str((claim.get("result") or {}).get("path") or ""))
+        if str(got) and got.is_file():
+            return got
+    elif claim.get("state") == "in_progress" and not claim.get("claimed"):
+        raise RuntimeError("This download is already in progress. Try again in a moment.")
+
     def work(x):
         with _ydl({**opts, **x}) as ydl:
             ydl.download([url])
 
-    for attempt in range(4):
-        try:
-            _yt(url, work)
-            break
-        except Exception as e:  # noqa: BLE001
-            import yt_dlp
-            if check:
-                check()                        # stopped by the person: never tried again
-            if attempt == 3 or not isinstance(e, yt_dlp.utils.DownloadError):
-                raise
-            time.sleep(5 * (attempt + 1))      # the half-finished file is kept, and the next try carries on from it
-    return _biggest(job_dir, "audio_src")
+    try:
+        for attempt in range(4):
+            try:
+                _yt(url, work)
+                break
+            except Exception as e:  # noqa: BLE001
+                import yt_dlp
+                if check:
+                    check()                        # stopped by the person: never tried again
+                if attempt == 3 or not isinstance(e, yt_dlp.utils.DownloadError):
+                    raise
+                time.sleep(5 * (attempt + 1))      # the half-finished file is kept, and the next try carries on from it
+        out = _biggest(job_dir, "audio_src")
+        idempotency.finish("download", dkey, "succeeded", result={"path": str(out), "size": out.stat().st_size if out.is_file() else 0},
+                           result_ref=str(out), attempt_id=claim.get("attempt_id", ""))
+        return out
+    except Exception as e:  # noqa: BLE001
+        from . import errors
+        idempotency.finish("download", dkey, "failed", result={"error_code": errors.classify_exception(e)},
+                           attempt_id=claim.get("attempt_id", ""))
+        raise
 
 
 def download(url: str, job_dir: Path, height=720) -> Path:
@@ -433,7 +465,21 @@ def probe(path: Path) -> dict:
     rot = str((v.get("side_data_list") or [{}])[0].get("rotation", "0"))
     if rot.lstrip("-") in ("90", "270"):
         w, h = h, w
-    return {"width": w, "height": h, "duration": float(data["format"]["duration"])}
+    audio = [s for s in data["streams"] if s.get("codec_type") == "audio"]
+    fps = 0.0
+    for raw in (v.get("avg_frame_rate"), v.get("r_frame_rate")):
+        try:
+            num, _, den = str(raw or "").partition("/")
+            val = float(num) / float(den or 1)
+            if val > 0:
+                fps = round(val, 3)
+                break
+        except (ValueError, ZeroDivisionError):
+            pass
+    return {"width": w, "height": h, "duration": float(data["format"]["duration"]),
+            "fps": fps, "video_codec": str(v.get("codec_name") or ""),
+            "audio_codec": str(audio[0].get("codec_name") or "") if audio else "",
+            "audio_streams": len(audio), "container": str((data.get("format") or {}).get("format_name") or "")}
 
 
 def extract_audio(src: Path, wav: Path):

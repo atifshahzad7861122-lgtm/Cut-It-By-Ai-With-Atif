@@ -18,7 +18,20 @@ from urllib.parse import urlencode
 
 import httpx
 
-from . import config, crypto, ctx
+from . import config, crypto, ctx, safety
+
+# Remember the real network functions before tests replace them, so test mode can tell a test double from a real call.
+_REAL_HTTP = (httpx.post, httpx.get, httpx.put)
+
+
+def _http_mocked() -> bool:
+    return (httpx.post, httpx.get, httpx.put) != _REAL_HTTP
+
+
+def _publish_guard(platform: str) -> str:
+    """Fail-closed guard before any social upload. Returns 'dry_run' or 'live'."""
+    return safety.require_external_write("Publishing to " + PLATFORM_NAMES.get(platform, platform),
+                                         mocked=_http_mocked())
 
 _lock = threading.RLock()
 # the values that must never be written in the clear: sign-ins for the platforms, and the server's app secrets
@@ -30,6 +43,13 @@ SETTING_DEFAULTS = {"discord_webhook": "", "telegram_token": "", "telegram_chat"
                     "digest_hour": 8, "last_digest": "", "tour_done": False, "os_seen": False, "rated": False, "day_limit": 3}
 
 YT_SCOPES = "https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly"
+# Extra permission for profile edits. It is never added to the normal Connect button; the owner asks for it explicitly
+# with the separate reauthorization link. channels.update accepts youtube, youtubepartner or youtube.force-ssl.
+YT_PROFILE_SCOPE = "https://www.googleapis.com/auth/youtube.force-ssl"
+YT_UPDATE_SCOPES = (YT_PROFILE_SCOPE, "https://www.googleapis.com/auth/youtube",
+                    "https://www.googleapis.com/auth/youtubepartner")
+YT_BANNER_UPLOAD_SCOPES = (YT_PROFILE_SCOPE, "https://www.googleapis.com/auth/youtube",
+                            "https://www.googleapis.com/auth/youtube.upload")
 IG = "https://graph.instagram.com"
 FB = "https://graph.facebook.com/v21.0"      # Instagram through Facebook login lives here
 IG_UPLOAD = "https://rupload.facebook.com/ig-api-upload/v21.0"
@@ -426,8 +446,12 @@ def _take_state(state: str, platform: str):
         raise ValueError("This sign-in has expired. Press Connect again.")
 
 
-def connect_url(platform: str) -> str:
-    """Where the Connect button sends the browser: the platform's own sign-in page."""
+def connect_url(platform: str, profile: bool = False) -> str:
+    """Where the Connect button sends the browser: the platform's own sign-in page.
+
+    `profile=True` is only for the separate owner-requested YouTube reauthorization that asks for profile-edit
+    permission. The normal Connect button never asks for it.
+    """
     if platform not in APP_FOR:
         raise ValueError("Unknown platform.")
     if not can_connect(platform):
@@ -435,8 +459,9 @@ def connect_url(platform: str) -> str:
     cid, _ = app_keys(APP_FOR[platform])
     state, redirect = _new_state(platform), redirect_for(platform)
     if platform == "youtube":
+        scopes = YT_SCOPES + (" " + YT_PROFILE_SCOPE if profile else "")
         return "https://accounts.google.com/o/oauth2/v2/auth?" + urlencode({
-            "client_id": cid, "redirect_uri": redirect, "response_type": "code", "scope": YT_SCOPES,
+            "client_id": cid, "redirect_uri": redirect, "response_type": "code", "scope": scopes,
             "access_type": "offline", "prompt": "consent", "state": state})
     if platform == "instagram" and ig_config():
         # exactly the login link Meta's dashboard gives for an "Instagram Login Compatible" configuration: the page
@@ -561,9 +586,21 @@ def remove(aid):
         _write("accounts.json", [a for a in _all() if a["id"] != aid])
 
 
+def _redact(text) -> str:
+    """Strip token-like values from a platform error before it is shown, logged or stored."""
+    import re as _re
+    out = str(text or "")
+    out = _re.sub(r"(?i)(bearer\s+)[A-Za-z0-9._~+/\-=]+", r"\1[redacted]", out)
+    out = _re.sub(r"(?i)((?:access_token|refresh_token|id_token|client_secret|token|password|api_key|secret)"
+                  r"[\"']?\s*[:=]\s*[\"']?)[^\s\"'&,}]+", r"\1[redacted]", out)
+    out = _re.sub(r"\bya29\.[A-Za-z0-9._\-]+", "[redacted]", out)
+    out = _re.sub(r"\bEAA[A-Za-z0-9]{20,}", "[redacted]", out)
+    return out[:300]
+
+
 def _check(r, what):
     if r.status_code >= 400:
-        raise RuntimeError(f"{what} failed ({r.status_code}): {r.text[:300]}")
+        raise RuntimeError(f"{what} failed ({r.status_code}): {_redact(r.text)}")
     return r
 
 
@@ -586,6 +623,7 @@ def _youtube_finish(code: str) -> dict:
     item = ch["items"][0]
     acc = {"id": f"yt_{item['id']}", "platform": "youtube", "name": item["snippet"]["title"], "added": time.time(),
            "refresh_token": tok["refresh_token"], "access_token": tok["access_token"],
+           "scope": str(tok.get("scope") or ""),
            "expires": time.time() + tok.get("expires_in", 3600) - 60}
     _put(acc)
     return acc
@@ -600,11 +638,39 @@ def _yt_token(acc) -> str:
         "refresh_token": _token_field(acc, "refresh_token"), "grant_type": "refresh_token"}, timeout=30),
         "Refreshing the YouTube sign-in").json()
     acc.update(access_token=tok["access_token"], expires=time.time() + tok.get("expires_in", 3600) - 60)
+    if tok.get("scope"):
+        acc["scope"] = str(tok["scope"])
     _put(acc)
     return tok["access_token"]
 
 
+def youtube_granted_scopes(acc) -> set:
+    """Scopes Google actually granted this account, from the saved connect/refresh answer. Missing means none known."""
+    raw = (acc or {}).get("scopes") or (acc or {}).get("scope") or ""
+    if isinstance(raw, (list, tuple, set)):
+        parts = [str(x) for x in raw]
+    else:
+        parts = re.split(r"[\s,]+", str(raw))
+    return {p.strip() for p in parts if p.strip()}
+
+
+def youtube_profile_reauth_steps() -> list:
+    """Plain steps for the owner when the saved YouTube sign-in cannot edit the profile."""
+    return [
+        "PeakCut's normal Connect button asks only for YouTube upload and read-only access. It does not add "
+        "profile-edit permission by itself.",
+        "The person who runs this PeakCut server must turn on YouTube Data API v3 and add the "
+        f"{YT_PROFILE_SCOPE} permission to the server's Google OAuth app and consent screen.",
+        "Then reconnect YouTube with the separate profile-edit link (Settings -> Connected apps -> Reconnect "
+        "YouTube for profile edit, or /oauth/youtube/start?profile=1) and allow the permission on Google's page.",
+        "Run the profile preview again after reconnecting. Display name, handle and profile picture still change "
+        "only by hand in YouTube Studio.",
+    ]
+
+
 def youtube_upload(acc, path: Path, title: str, description: str, tags: list, privacy: str):
+    if _publish_guard("youtube") == "dry_run":
+        return "dry-run-youtube", ""
     token = _yt_token(acc)
     meta = {"snippet": {"title": re.sub(r"[<>]", "", title)[:100] or "Clip", "description": re.sub(r"[<>]", "", description)[:4900],
                         "tags": tags[:15], "categoryId": "20"},
@@ -880,6 +946,8 @@ def _ig_token(acc) -> str:
 def instagram_upload(acc, path: Path, caption: str, job_id: str = ""):
     """A Reel. On a public site Instagram fetches the clip from a one-hour signed link; on a computer it cannot
     reach, the file is sent instead (only possible for some app types)."""
+    if _publish_guard("instagram") == "dry_run":
+        return "dry-run-instagram", ""
     token = _ig_token(acc)
     auth = {"Authorization": f"Bearer {token}"}
     uid, IG = acc["user_id"], _ig_host(acc)
@@ -999,6 +1067,8 @@ def _tt_chunks(size: int) -> tuple:
 
 
 def tiktok_upload(acc, path: Path, caption: str, privacy: str = "public"):
+    if _publish_guard("tiktok") == "dry_run":
+        return "dry-run-tiktok", ""
     info = _tiktok_creator(acc)
     options = info.get("privacy_level_options") or ["SELF_ONLY"]
     level = next((p for p in TT_PRIVACY.get(privacy, ["SELF_ONLY"]) if p in options), "SELF_ONLY" if "SELF_ONLY" in options else options[0])

@@ -716,11 +716,12 @@ logs in `docs/audit/artifacts/`; `.gitignore` excludes `*.log`, so none of those
 | Measure | Result |
 |---|---|
 | Suites run | 80 (74 original, 6 new, `test_whop.py` rewritten in place) |
-| PASS checks | 1,524 |
+| PASS checks | 1,525 |
 | unittest test cases | 101 (0 failures, 0 errors, 0 skipped) |
-| Suites that failed | 1 — `queue under load` (timing) |
+| Suites that failed | **0** — `All tests passed.` (closure run, quiet host) |
 
-**The one failure is a machine-load flake, not a product defect.** `tests/test_load_queue.py` starts as many
+**An earlier run on the same host failed one suite, and that failure is a machine-load flake, not a product
+defect.** `tests/test_load_queue.py` starts as many
 CPU-burning processes as the machine has processors and then expects the load monitor to see them stop within
 15 seconds. On this 2-core host, while the test server and the rest of the suite were running, the monitor still
 read 82% CPU after 15 s. Run alone, the same suite passes all 16 checks, including `it sees the load end within

@@ -140,6 +140,13 @@ def connect(cl, pf, code="code1"):
     return loc, back
 loc, back = connect(b, "youtube")
 check("YouTube: Google's page, asking to upload", (loc.netloc, "youtube.upload" in parse_qs(loc.query)["scope"][0]), ("accounts.google.com", True))
+check("YouTube normal Connect does not ask for profile-edit permission automatically",
+      "youtube.force-ssl" in parse_qs(loc.query)["scope"][0], False)
+prof_loc = urlparse(b.get("/oauth/youtube/start?profile=1").headers["location"])
+prof_scope = parse_qs(prof_loc.query)["scope"][0]
+check("YouTube separate profile-edit reconnect asks for the profile-edit scope explicitly",
+      (prof_loc.netloc, "youtube.upload" in prof_scope, "youtube.force-ssl" in prof_scope),
+      ("accounts.google.com", True, True))
 check("YouTube: back on Connected apps, connected", (back.status_code, back.headers["location"].startswith("/app/settings/apps?connected=youtube")), (303, True))
 loc, back = connect(b, "instagram", "igcode#_")
 q = parse_qs(loc.query)

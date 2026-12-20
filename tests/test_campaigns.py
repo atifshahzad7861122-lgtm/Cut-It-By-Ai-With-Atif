@@ -1,6 +1,6 @@
 """The Campaigns page: campaigns are read out of Content Rewards' public page, tidied, and shown; a page that has
 changed shape or can't be reached gives a plain message. Their site is replaced by a stand-in page here."""
-import json, os, sys, tempfile
+import json, os, sys, tempfile, time
 os.environ["PEAKCUT_DATA"] = tempfile.mkdtemp(prefix="pc-camps-")
 os.environ.update(DATABASE_URL="", PEAKCUT_VERIFY_EMAIL="0")
 sys.path.insert(0, ".")
@@ -46,6 +46,51 @@ campaigns._fetch = lambda: rows
 discover._cache.pop("campaigns", None)
 r = cl.get("/api/campaigns")
 check("the app gets the list", (r.status_code, len(r.json()["campaigns"]), r.json()["source"]), (200, 2, "Content Rewards"))
+
+# ---- background refresh: the list is checked by itself, and the last-checked time is saved
+check("the answer says when the list was last checked",
+      (r.json()["last_checked"].endswith("Z"), r.json()["checked_ok"]), (True, True))
+saved = json.loads((campaigns.config.DATA_DIR / "campaigns_refresh.json").read_text(encoding="utf-8"))
+check("the last-checked time is stored on disk", (saved["checked_at"] > 0, saved["count"], saved["ok"]), (True, 2, True))
+fresh = [dict(rows[0], title="A newer campaign")]
+calls = []
+old_fetch = campaigns._fetch
+campaigns._fetch = lambda: (calls.append(1), fresh)[1]
+res = campaigns.refresh(now=1_700_000_000.0)
+check("a refresh checks Content Rewards now and keeps the new list",
+      (res["ok"], res["count"], campaigns.listing()[0]["title"], res["last_checked_text"]),
+      (True, 1, "A newer campaign", campaigns._iso(1_700_000_000.0)))
+r = cl.get("/api/campaigns")
+check("the app uses the fresh list without another fetch",
+      (r.json()["campaigns"][0]["title"], len(calls), r.json()["last_checked"]), ("A newer campaign", 1, campaigns._iso(1_700_000_000.0)))
+
+campaigns.ON = True
+campaigns._state.update(attempted_at=time.time())
+campaigns.check()
+check("a second check waits for the next turn", len(calls), 1)
+campaigns.ON = False
+campaigns._state.update(attempted_at=0.0)
+campaigns.check()
+check("switched off: the schedule does not fetch", len(calls), 1)
+campaigns.ON = True
+
+def _down():
+    raise OSError("their site is down")
+
+campaigns._fetch = _down
+failed = campaigns.refresh()
+check("a failed check says so and keeps the last good time",
+      (failed["ok"], failed["error"] != "", failed["last_checked_text"]), (False, True, campaigns._iso(1_700_000_000.0)))
+ran = []
+campaigns._fetch = lambda: (ran.append(1), rows)[1]
+campaigns._state.update(attempted_at=0.0)
+campaigns.start()
+for _ in range(60):
+    if ran and (discover._cache.get("campaigns") or (0, None))[1] is rows:
+        break
+    time.sleep(0.05)
+check("the background schedule checks the list on its own at startup", ran, [1])
+campaigns._fetch = old_fetch
 
 
 def down():
@@ -188,5 +233,8 @@ with ctx.as_user(u.id):
 check("an older creator's single campaign moves to My campaigns, in use, with its look",
       (len(old["campaign_keys"]), e.get("name"), e.get("rate"), e.get("logo"), e.get("logo_pos"), e.get("overlay_text"), e.get("hashtags"), old["campaign_use"] == e.get("key")),
       (1, "FaZe Flank", 1.5, "logo.png", "tr", "@faze", ["a", "b"], True))
+campaigns._fetch = lambda: rows
+r = cl.post("/api/campaigns/refresh", headers={"Origin": "https://clips.example.com"})
+check("the page can ask for a check now", (r.status_code, r.json().get("ok"), r.json().get("count")), (200, True, 2))
 print("ALL PASSED" if not fails else f"{len(fails)} FAILED")
 sys.exit(1 if fails else 0)

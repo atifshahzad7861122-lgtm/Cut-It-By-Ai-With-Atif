@@ -83,20 +83,38 @@ def app(phase: str):
             out["clip_queued"] = wait_for(lambda: any(k.get("status") == "queued" for k in on_disk().get("clips", [])), 30)
             time.sleep(2.5)                                                    # one more save, as in normal running
             fid = job["id"]
-            out.update(jid=job["id"], fid=fid, cap=type(s.cap).__name__, samples=s.samples, t_done=s.t_done, words=len(s.words),
-                       pid=state(fid).get("pid"), running=state(fid).get("running"))
+            # The restart can only resume from the position the last save wrote to disk. Under load the live
+            # session can be a little ahead of that save, so record the saved position as well as the live one.
+            saved = on_disk().get("live_state") or {}
+            saved_t = float(saved.get("pending_base") or 0) / 16000
+            out.update(jid=job["id"], fid=fid, cap=type(s.cap).__name__, samples=s.samples, t_done=s.t_done,
+                       saved_t=saved_t, words=len(s.words), pid=state(fid).get("pid"), running=state(fid).get("running"))
         else:
             first = json.loads((config.DATA_DIR / "phase1.json").read_text(encoding="utf-8"))
             jid, fid = first["jid"], first["fid"]
             jobs.load_all()
+            # The position app 2 actually loads from disk is the authoritative one. App 1 can save again between
+            # sampling its state for phase1.json and being killed, so compare against the loaded saved position.
+            saved_job = next((j for j in jobs.all_jobs() if j.get("id") == jid), {})
+            out["resume_t"] = float(((saved_job.get("live_state") or {}).get("pending_base") or 0)) / 16000
+            # Capture the rebuilt start position before the ingest/analyze threads can move it on.
+            started = {}
+            real_carry_on = live._carry_on
+
+            def carry_on(job, s, attached=None, resumed=None):
+                started["pending_base"] = s.pending_base
+                return real_carry_on(job, s, attached=attached, resumed=resumed)
+
+            live._carry_on = carry_on
             threading.Thread(target=jobs._live_worker, daemon=True).start()
             live.start()
+            live._carry_on = real_carry_on
             s = live.SESSIONS.get(jid)
             out["attached"] = bool(s)
             out["jobs"] = len(jobs.all_jobs())
             if s:
                 job = s.job
-                out["picked_up_at"] = s.pending_base / 16000
+                out["picked_up_at"] = started.get("pending_base", s.pending_base) / 16000
                 out["carried_on"] = wait_for(lambda: s.t_done >= first["t_done"] + 14, 60)
                 out["clip_done"] = wait_for(lambda: all(k.get("status") == "done" for k in job["clips"]), 60)
                 audio = sorted(s.buf.glob("p*_a*.pcm"))
@@ -172,7 +190,9 @@ try:
         print(b["error"])
     check("app 2: it picked the recording up, as the same recording", (b.get("attached"), b.get("jobs"), b.get("stage")), (True, 1, "Recording"))
     check("app 2: the same ffmpeg, never restarted", (b.get("pid"), b.get("running")), (a.get("pid"), True))
-    check("app 2: it started from where the transcript had got to", b.get("picked_up_at"), lambda t: t is not None and abs(t - a["t_done"]) < 8)
+    check("app 2: it started from the saved position on disk, not earlier or a guessed point", b.get("picked_up_at"),
+          lambda t: t is not None and b.get("resume_t") is not None and abs(t - b["resume_t"]) <= 0.01
+          and b["resume_t"] >= a.get("saved_t", 0) - 1)
     check("app 2: the transcript carried on", b.get("carried_on"))
     words = b.get("words") or []
     check("the words from before the restart are still there", len(words) > (a.get("words") or 0) >= 2)

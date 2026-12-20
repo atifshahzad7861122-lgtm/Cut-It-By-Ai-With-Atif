@@ -83,6 +83,8 @@ class E2EGlobalHarness:
                 "PEAKCUT_ACCOUNTS": "1",
                 "PEAKCUT_FETCH_MODEL": "0",
                 "PEAKCUT_UPDATE_CHECK": "0",
+                "PEAKCUT_CAMPAIGN_REFRESH": "0",
+                "PEAKCUT_DRIVE_SYNC": "0",
                 "PEAKCUT_SMTP_HOST": "",
                 "PEAKCUT_VERIFY_EMAIL": "1",
                 "PEAKCUT_TRUST_PROXY": "1",

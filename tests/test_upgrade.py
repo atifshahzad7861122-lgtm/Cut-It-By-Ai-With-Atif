@@ -6,11 +6,23 @@ a finished video with its clips, the AI settings and key in ai.json, storage.jso
 post waiting to go out, and the database with the old tables only. Then the new code is started on it, with no
 sign-in (the default), and everything is checked through the app itself: nothing is lost, nothing is deleted, and an
 old clip can still be made again. Nothing outside this machine is contacted."""
-import json, os, sqlite3, subprocess, sys, tempfile, time, urllib.error, urllib.request
+import atexit, json, os, shutil, socket, sqlite3, subprocess, sys, tempfile, time, urllib.error, urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-PORT = int(os.environ.get("PEAKCUT_UPGRADE_PORT", "8788"))
+
+
+def _free_port() -> int:
+    """Pick a spare local port when this suite runs on its own or beside another suite."""
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+    finally:
+        s.close()
+
+
+PORT = int(os.environ.get("PEAKCUT_UPGRADE_PORT") or _free_port())
 BASE = f"http://127.0.0.1:{PORT}"
 fails = []
 
@@ -21,6 +33,7 @@ def check(n, got, want=True):
 
 
 top = Path(tempfile.mkdtemp(prefix="pc-upgrade-"))
+atexit.register(lambda: shutil.rmtree(top, ignore_errors=True))
 data = top / "PeakCut data"                      # a folder chosen in Settings, Storage (with a space, as people pick)
 U = "u_local"                                    # the owner when sign-in is off
 now = time.time()
@@ -148,7 +161,7 @@ check("sign-in stays off by default", (r.stdout.splitlines() or ["", ""])[-1], "
 
 # ---------------------------------------------------------------- start it, as after git pull
 env.update(PEAKCUT_DATA=str(data), PEAKCUT_PORT=str(PORT), PEAKCUT_HOST="127.0.0.1", PEAKCUT_AUTO_RELOAD="0", PEAKCUT_FETCH_MODEL="0",
-           PEAKCUT_UPDATE_CHECK="0", PYTHONUNBUFFERED="1", GOOGLE_CLIENT_ID="", GOOGLE_CLIENT_SECRET="", GOOGLE_CLIENT_FILE="",
+           PEAKCUT_UPDATE_CHECK="0", PEAKCUT_CAMPAIGN_REFRESH="0", PEAKCUT_DRIVE_SYNC="0", PYTHONUNBUFFERED="1", GOOGLE_CLIENT_ID="", GOOGLE_CLIENT_SECRET="", GOOGLE_CLIENT_FILE="",
            # test-only key: the throwaway data folder's tokens must not depend on this computer's key store
            PEAKCUT_TOKEN_KEY="MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA=")
 log = top / "server.log"
@@ -249,6 +262,16 @@ try:
     probe = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "csv=p=0", str(f)],
                            capture_output=True, text=True).stdout.strip()
     check("...a real vertical video", probe, lambda v: bool(v) and int(v.split(",")[1]) > int(v.split(",")[0]))
+
+    # Read the database while the server is still alive and its WAL writer is open. A hard stop can leave
+    # -wal/-shm files that make an immediate second raw open fail on Windows; a live WAL read avoids that.
+    # This checks the same database the server is using, before it is stopped.
+    con = sqlite3.connect(str(data / "peakcut.db"), timeout=30)
+    try:
+        counts = {t: con.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in ("users", "email_ok", "usage", "notices", "feedback")}
+        tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    finally:
+        con.close()
 finally:
     server.terminate()
     try:
@@ -261,11 +284,7 @@ finally:
 after = {str(p.relative_to(data)) for p in data.rglob("*") if p.is_file()}
 gone = sorted(set(before) - after)
 check("no file of theirs was deleted (the whole video, clips, settings, accounts, posts, logs)", gone, [])
-con = sqlite3.connect(str(data / "peakcut.db"))
-counts = {t: con.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in ("users", "email_ok", "usage", "notices", "feedback")}
-tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-con.close()
-check("no database row was lost", counts, lambda c: c["users"] == 1 and c["email_ok"] == 1 and c["usage"] >= 1 and c["notices"] >= 1 and c["feedback"] == 1)
+check("no database row was lost (counted while the server was alive)", counts, lambda c: c["users"] == 1 and c["email_ok"] == 1 and c["usage"] >= 1 and c["notices"] >= 1 and c["feedback"] == 1)
 check("the old tables are all still there, and new ones were added beside them", (sorted({"users", "sessions", "usage", "email_ok", "email_tokens",
       "feedback", "notices", "admin_log"} - tables), len(tables) >= 8), ([], True))
 check("the AI settings file is unchanged", json.loads((data / "ai.json").read_text(encoding="utf-8"))["key"], "sk-old-test-key-1234567890")
@@ -277,6 +296,5 @@ check("the whole video is kept (nothing is tidied away unless switched on)", src
 if fails:
     print(log.read_text(encoding="utf-8", errors="replace")[-2500:])
 print("ALL PASSED" if not fails else f"{len(fails)} FAILED")
-import shutil   # noqa: E402
 shutil.rmtree(top, ignore_errors=True)
 sys.exit(1 if fails else 0)
