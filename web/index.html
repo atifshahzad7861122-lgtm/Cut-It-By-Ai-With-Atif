@@ -564,6 +564,19 @@ a.ai-link{text-decoration:none}
 .appsetup .copyrow{display:flex;gap:8px;align-items:center}
 .appsetup .copyrow code{flex:1;min-width:0;overflow-wrap:anywhere;font-size:12px;background:#fff;border:1px solid var(--line-2);border-radius:8px;padding:8px 10px}
 .appsetup .warnline{font-size:12px;color:var(--brand-deep)}
+.clform{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.clform label{font-size:12px;color:var(--dim);display:flex;align-items:center;gap:5px}
+.clform input[type=text],.clform input[type=number],.clform select{border:1px solid var(--line-2);border-radius:8px;padding:7px 9px;font:inherit;font-size:13px;background:#fff;color:var(--text);min-width:0}
+.clform input[type=text]{flex:1 1 180px}
+.clform input[type=number]{width:82px}
+.cllist{display:flex;flex-direction:column;gap:8px}
+.clrow{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:#fff}
+.clrow .cltx{flex:1;min-width:180px}.clrow .cltx b{display:block;font-size:13px;color:var(--text)}.clrow .cltx span{display:block;font-size:12px;color:var(--faint)}
+.clrow .btn.ghost{color:var(--dim)}.clrow .btn.ghost:hover{color:var(--bad);background:var(--bad-soft)}
+.accpick{flex:none;width:16px;height:16px;accent-color:var(--brand);cursor:pointer}
+.accpaused{font-size:11px;font-weight:600;color:var(--bad);background:var(--bad-soft);border-radius:999px;padding:1px 8px}
+.filterbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0 0 12px}
+.filterbar select{border:1px solid var(--line-2);border-radius:8px;padding:7px 9px;font:inherit;font-size:13px;background:#fff;color:var(--text)}
 .appact{display:flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:flex-end}
 .applist{display:flex;flex-direction:column;margin:16px 0 -6px;border-top:1px solid var(--line)}
 .accrow{display:flex;align-items:center;gap:12px;padding:12px 0}
@@ -4229,7 +4242,8 @@ function campPage(e, u) {
     ${S.cpgTab === "videos" ? `<div class="cpg-videos">${cpgVideos(e)}</div>` : `<div class="cpg-grid">
       <aside class="cpg-prev"><div class="cmp-side">${campPreview(LIBC, cpgLook(e))}</div><p>How its clips look</p></aside>
       <div class="cpg-steps">
-        ${step(1, "What the brand wants", "", `<div class="cpg-brief${e.brief ? "" : " none"}">${esc(e.brief || "No brief yet. Press Edit details to paste what the campaign asks for.")}</div>${e.id ? `<p class="cpg-more" data-more="${esc(e.id)}">${campMore(e.id)}</p>` : ""}`, false)}
+        ${step(1, "What the brand wants", "", `<div class="cpg-brief${e.brief ? "" : " none"}">${esc(e.brief || "No brief yet. Press Edit details to paste what the campaign asks for.")}</div>${e.id ? `<p class="cpg-more" data-more="${esc(e.id)}">${campMore(e.id)}</p>` : ""}
+          <div class="row" style="gap:8px;margin-top:10px"><label class="btn sm" for="rulefile_${esc(k)}">${ic("up")}Upload rules file</label><input type="file" id="rulefile_${esc(k)}" data-rulefile="${k}" accept=".pdf,.txt,.md,.markdown,.csv" aria-label="Upload campaign rules file" hidden><span class="help">PDF, TXT, Markdown or CSV. Its text is saved as a new rules version.</span></div>`, false)}
         ${step(2, "Logo", "Shown on every clip.", `<div class="cpg-logo"><div class="cpg-lp">${!e.logo ? ic("plus") : isMovie(e.logo) ? `<video src="${campLogoUrl(LIBC, e)}" muted loop autoplay playsinline></video><em class="cpg-vid">Video</em>` : `<img src="${campLogoUrl(LIBC, e)}" alt="">`}</div>
             <div class="cpg-lb"><button class="btn sm${e.logo ? "" : " primary"}" data-act="logopick" data-key="${k}">${ic("up")}${e.logo ? "Replace" : "Upload logo"}</button>
               ${e.logo ? `<button class="btn sm ghost" data-act="logoremove" data-key="${k}">Remove</button>` : ""}
@@ -5690,6 +5704,21 @@ document.addEventListener("input", e => {
 });
 document.addEventListener("toggle", e => { if (e.target.matches?.(".cmp-row") && e.target.open) S.campOpen = e.target.dataset.key; }, true);
 document.addEventListener("change", async e => {
+  const t = e.target;
+  if (!t?.dataset?.rulefile) return;
+  const key = t.dataset.rulefile, file = t.files && t.files[0];
+  if (!file) return;
+  try {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    let bin = "";
+    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    const out = await send(`/api/my-campaigns/${encodeURIComponent(key)}/rules/file`, {filename: file.name, content_base64: btoa(bin)});
+    toast(`Rules saved from ${file.name}. Version ${out.rules?.version ?? ""}.`, "ok");
+    await loadMyCamps(); campRefresh(); if (S.view === "campaigns") drawCampView();
+  } catch (err) { toast(err.message, "bad"); }
+  finally { t.value = ""; }
+});
+document.addEventListener("change", async e => {
   const t = e.target, c = creator(); if (!c) return;
   try {
     if (t.id === "camp_use") {             // Clips page: the campaign new clips are for
@@ -7041,17 +7070,30 @@ async function drawSettings() {
     }
     if (tab === "apps") {
       const conn = S.accounts || [];
+      const linksResp = await api("/api/connect-links").catch(() => ({links: []}));
+      const links = linksResp.links || [];
+      const af = S.accFilter || {};
+      const scopeOpts = [...new Set(conn.flatMap(a => a.scopes || []))].sort();
+      const shown = conn.filter(a => {
+        if (af.platform && a.platform !== af.platform) return false;
+        if (af.status === "paused" && !a.paused) return false;
+        if (af.status && af.status !== "paused" && (a.connection_status || "connected") !== af.status) return false;
+        if (af.scope && !(a.scopes || []).includes(af.scope)) return false;
+        return true;
+      });
+      const PFN = {youtube: "YouTube", instagram: "Instagram", tiktok: "TikTok"};
       const app = (key, name, logo, bg, desc, action, list) => `<div class="appcard"><span class="applogo" style="background:${bg}">${logo}</span>
           <div class="apptx"><b>${name}</b><span>${desc}</span>${list}</div><div class="appact">${action}</div></div>`;
-      const mine = plat => conn.filter(a => (a.platform || a.label || "").toLowerCase().includes(plat));
+      const mine = plat => shown.filter(a => (a.platform || a.label || "").toLowerCase().includes(plat));
       const listOf = arr => arr.length ? `<div class="applist">${arr.map(a => {
         const st = a.connection_status || "connected";
         const lim = a.limits || {}, elig = a.campaign_eligibility || {};
         const el = (elig.allowlist && elig.allowlist.length) ? elig.allowlist.join(", ") : "all campaigns";
         const kits = (a.brand_kits || []).map(k => `${k.id}:${k.status}`).join(", ") || "none";
         const pill = st === "connected" ? `<span class="pill ok"><i></i>Connected</span>` : `<span class="pill"><i></i>${esc(st)}</span>`;
-        return `<div class="accrow"><span class="accav" aria-hidden="true">${esc((a.name || "?").replace(/^@/, "").charAt(0))}</span>
-          <div class="acctx"><b>${esc(a.name)}</b>
+        return `<div class="accrow"><input class="accpick" type="checkbox" data-accpick value="${esc(a.id)}" aria-label="Select ${esc(a.name)}">
+          <span class="accav" aria-hidden="true">${esc((a.name || "?").replace(/^@/, "").charAt(0))}</span>
+          <div class="acctx"><b>${esc(a.name)}${a.paused ? ` <span class="accpaused">Paused</span>` : ""}</b>
             <span>${esc(a.label || a.platform || "")}${a.provider_account_id ? " · ID " + esc(a.provider_account_id) : ""}${a.handle ? " · " + esc(a.handle) : ""}</span>
             <span>OAuth: ${esc(a.oauth_status || st)} · Permissions: ${esc((a.scopes || []).length ? (a.scopes || []).join(", ") : "not reported")}</span>
             <span>Last checked: ${esc(a.last_validated_text || "not yet")} · Daily cap: ${esc(lim.daily_cap ?? "server default")} · Min gap: ${esc(lim.min_gap_min ?? "none")} min</span>
@@ -7059,11 +7101,56 @@ async function drawSettings() {
             <span>Last post: ${esc(a.last_post_text || "none")} · Next post: ${esc(a.next_post_text || "none")}</span>
             ${a.last_error ? `<span class="warnline">${esc(a.last_error)}</span>` : ""}</div>
           ${pill}
+          <button class="btn sm ghost" data-act="accpause" data-id="${esc(a.id)}" data-v="${a.paused ? "0" : "1"}">${a.paused ? "Resume" : "Pause"}</button>
           <button class="btn sm ghost" data-act="acclimits" data-id="${esc(a.id)}">Limits</button>
           <button class="btn sm ghost" data-act="accelig" data-id="${esc(a.id)}">Campaigns</button>
           <button class="btn sm ghost" data-act="accrevoke" data-id="${esc(a.id)}">Disconnect &amp; revoke</button>
           <button class="btn sm ghost" data-act="accremove" data-id="${esc(a.id)}">Disconnect</button></div>`;
       }).join("")}</div>` : "";
+      const newLink = S.newLink ? `<div class="appsetup" style="margin:0 0 12px">
+          <b>Bulk connect link created</b>
+          <p class="sub">Open this link in any browser where your accounts are signed in. Each platform button connects one account; press it again for the next account. Anyone with this link can connect accounts to your workspace until it expires or you turn it off.</p>
+          <div class="copyrow"><code>${esc(S.newLink.url || "")}</code><button class="btn sm" data-act="copytext" data-t="${esc(S.newLink.url || "")}">${ic("copy")}Copy</button><button class="btn sm ghost" data-act="clnewdone">Hide</button></div></div>` : "";
+      const linkRows = links.map(l => {
+        const st = l.status || "active";
+        const pill = st === "active" ? `<span class="pill ok"><i></i>Active</span>` : st === "revoked" ? `<span class="pill"><i></i>Turned off</span>` : st === "full" ? `<span class="pill warn"><i></i>Limit reached</span>` : `<span class="pill"><i></i>Expired</span>`;
+        const exp = l.expires_at ? new Date(l.expires_at * 1000).toLocaleString([], {month:"short", day:"numeric", hour:"2-digit", minute:"2-digit"}) : "";
+        return `<div class="clrow"><div class="cltx"><b>${esc(l.label || "Bulk connect link")} ${pill}</b>
+            <span>${esc((l.platforms || []).map(p => PFN[p] || p).join(", "))} · ${esc(l.connections ?? 0)} of ${esc(l.max_connections)} accounts · ${st === "revoked" ? "Turned off" : "Works until " + esc(exp)}</span></div>
+            ${st === "active" && l.url ? `<button class="btn sm" data-act="copytext" data-t="${esc(l.url)}">${ic("copy")}Copy link</button>` : ""}
+            ${st !== "revoked" ? `<button class="btn sm ghost" data-act="clrevoke" data-id="${esc(l.id)}">Turn off</button>` : ""}</div>`;
+      }).join("");
+      const bulkLinks = `<div class="appsetup" style="margin:0 0 16px">
+          <b>Bulk connect link</b>
+          <p class="sub">One link for many accounts. Make the link, open it on the computer or phone where your accounts are already signed in, and press Connect on each platform for each account. The link works without signing in to this dashboard. It contains no passwords or app secrets.</p>
+          <div class="clform">
+            <input id="cl_label" type="text" maxlength="80" placeholder="Link name (for example: Team phones)" aria-label="Link name">
+            ${["youtube","instagram","tiktok"].map(p => { const okp = me.is_admin || (S.status.open || {})[p]; return `<label><input type="checkbox" data-clplat value="${p}" ${okp ? "checked" : "disabled"}>${PFN[p]}${okp ? "" : " (admin only while kept to testers)"}</label>`; }).join("")}
+            <label>Expires in <select id="cl_hours" aria-label="Link expiry"><option value="1">1 hour</option><option value="24" selected>24 hours</option><option value="72">3 days</option><option value="168">7 days</option></select></label>
+            <label>Limit <input id="cl_max" type="number" min="1" max="500" value="100" aria-label="Account limit"> accounts</label>
+            <button class="btn primary" data-act="clcreate">${ic("plus")}Make link</button>
+          </div>
+          ${newLink}
+          ${linkRows ? `<div class="cllist" style="margin-top:4px">${linkRows}</div>` : `<p class="sub" style="margin:4px 0 0">No bulk connect links yet.</p>`}
+        </div>`;
+      const filterBar = conn.length ? `<div class="filterbar">
+          <span class="sub">Show:</span>
+          <select id="acc_platform" aria-label="Filter by platform"><option value="">All platforms</option>${["youtube","instagram","tiktok"].map(p => `<option value="${p}" ${af.platform === p ? "selected" : ""}>${PFN[p]}</option>`).join("")}</select>
+          <select id="acc_status" aria-label="Filter by status"><option value="">All statuses</option><option value="connected" ${af.status === "connected" ? "selected" : ""}>Connected</option><option value="needs_reconnect" ${af.status === "needs_reconnect" ? "selected" : ""}>Needs reconnect</option><option value="connection_expired" ${af.status === "connection_expired" ? "selected" : ""}>Connection expired</option><option value="paused" ${af.status === "paused" ? "selected" : ""}>Paused</option></select>
+          <select id="acc_scope" aria-label="Filter by permission"><option value="">Any permission</option>${scopeOpts.map(s => `<option value="${esc(s)}" ${af.scope === s ? "selected" : ""}>${esc(s)}</option>`).join("")}</select>
+          <button class="btn sm" data-act="accapply">Apply</button>
+          ${(af.platform || af.status || af.scope) ? `<button class="btn sm ghost" data-act="accclear">Clear</button>` : ""}
+          <span class="sub">${shown.length} of ${conn.length} shown</span>
+        </div>
+        <div class="filterbar">
+          <button class="btn sm ghost" data-act="accpickall">Select all shown</button>
+          <button class="btn sm ghost" data-act="accpicknone">Clear selection</button>
+          <button class="btn sm" data-act="accbulk" data-k="limits">Bulk limits</button>
+          <button class="btn sm" data-act="accbulk" data-k="eligibility">Bulk campaigns</button>
+          <button class="btn sm" data-act="accbulk" data-k="pause">Pause</button>
+          <button class="btn sm" data-act="accbulk" data-k="resume">Resume</button>
+          <button class="btn sm ghost" data-act="accbulk" data-k="disconnect">Disconnect</button>
+        </div>` : "";
       const yt = '<svg viewBox="0 0 28 20" aria-hidden="true"><path fill="#FF0000" d="M27.4 3.12A3.52 3.52 0 0 0 24.92.64C22.73 0 14 0 14 0S5.27 0 3.08.64A3.52 3.52 0 0 0 .6 3.12C0 5.33 0 10 0 10s0 4.67.6 6.88a3.52 3.52 0 0 0 2.48 2.48C5.27 20 14 20 14 20s8.73 0 10.92-.64a3.52 3.52 0 0 0 2.48-2.48C28 14.67 28 10 28 10s0-4.67-.6-6.88z"/><path fill="#fff" d="M11.2 14.29 18.47 10 11.2 5.71z"/></svg>';
       const ig = '<svg viewBox="0 0 24 24" aria-hidden="true"><defs><radialGradient id="pcIgGrad" cx="28%" cy="108%" r="140%"><stop offset="0" stop-color="#FFDD55"/><stop offset=".1" stop-color="#FFDD55"/><stop offset=".5" stop-color="#FF543E"/><stop offset=".7" stop-color="#C837AB"/><stop offset="1" stop-color="#3771C8"/></radialGradient></defs><path fill="url(#pcIgGrad)" d="M12 2.16c3.2 0 3.58.01 4.85.07 1.17.05 1.8.25 2.23.41.56.22.96.48 1.38.9.42.42.68.82.9 1.38.16.42.36 1.06.41 2.23.06 1.27.07 1.65.07 4.85s-.01 3.58-.07 4.85c-.05 1.17-.25 1.8-.41 2.23a3.7 3.7 0 0 1-.9 1.38c-.42.42-.82.68-1.38.9-.42.16-1.06.36-2.23.41-1.27.06-1.65.07-4.85.07s-3.58-.01-4.85-.07c-1.17-.05-1.8-.25-2.23-.41a3.7 3.7 0 0 1-1.38-.9 3.7 3.7 0 0 1-.9-1.38c-.16-.42-.36-1.06-.41-2.23C2.17 15.58 2.16 15.2 2.16 12s.01-3.58.07-4.85c.05-1.17.25-1.8.41-2.23.22-.56.48-.96.9-1.38.42-.42.82-.68 1.38-.9.42-.16 1.06-.36 2.23-.41C8.42 2.17 8.8 2.16 12 2.16zM12 5.84a6.16 6.16 0 1 0 0 12.32 6.16 6.16 0 0 0 0-12.32zm0 10.16a4 4 0 1 1 0-8 4 4 0 0 1 0 8zm6.4-11.85a1.44 1.44 0 1 0 0 2.88 1.44 1.44 0 0 0 0-2.88z"/></svg>';
       const tt = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#25F4EE" transform="translate(-.7 -.7)" d="M19.59 6.69a4.83 4.83 0 0 1-3.77-4.25V2h-3.45v13.67a2.89 2.89 0 0 1-5.2 1.74 2.89 2.89 0 0 1 2.31-4.64c.3 0 .59.04.86.13v-3.5a6.37 6.37 0 0 0-.86-.05A6.34 6.34 0 0 0 3.15 15.7a6.34 6.34 0 0 0 10.86 4.43 6.3 6.3 0 0 0 1.81-4.43V8.73a8.2 8.2 0 0 0 4.77 1.52V6.8a4.85 4.85 0 0 1-1-.11z"/><path fill="#FE2C55" transform="translate(.7 .7)" d="M19.59 6.69a4.83 4.83 0 0 1-3.77-4.25V2h-3.45v13.67a2.89 2.89 0 0 1-5.2 1.74 2.89 2.89 0 0 1 2.31-4.64c.3 0 .59.04.86.13v-3.5a6.37 6.37 0 0 0-.86-.05A6.34 6.34 0 0 0 3.15 15.7a6.34 6.34 0 0 0 10.86 4.43 6.3 6.3 0 0 0 1.81-4.43V8.73a8.2 8.2 0 0 0 4.77 1.52V6.8a4.85 4.85 0 0 1-1-.11z"/><path fill="#000" d="M19.59 6.69a4.83 4.83 0 0 1-3.77-4.25V2h-3.45v13.67a2.89 2.89 0 0 1-5.2 1.74 2.89 2.89 0 0 1 2.31-4.64c.3 0 .59.04.86.13v-3.5a6.37 6.37 0 0 0-.86-.05A6.34 6.34 0 0 0 3.15 15.7a6.34 6.34 0 0 0 10.86 4.43 6.3 6.3 0 0 0 1.81-4.43V8.73a8.2 8.2 0 0 0 4.77 1.52V6.8a4.85 4.85 0 0 1-1-.11z"/></svg>';
@@ -7120,6 +7207,7 @@ async function drawSettings() {
           <p class="sub"><b>Use another account:</b> ${esc((pending.use_another_account_steps || []).join(" "))} A separate browser profile or private window can also help.</p>
         </div>` : (pendErr ? `<p class="warnline">${esc(pendErr)}</p>` : "");
       body.innerHTML = `<section class="set-sec"><h2>Connected apps</h2>${postSoon() ? soonBox() : ""}${pendHtml}<p class="help"${postSoon() ? " hidden" : ""}>Connect the accounts Cut it by Ai With Atif posts clips to: press Connect another account, sign in on the platform's own page, and you're back here. Cut it by Ai With Atif never sees your passwords. Then pick which accounts each streamer posts to, in that creator's Setup.</p>
+        ${bulkLinks}${filterBar}
         <div class="apps">
           ${card("youtube", "YouTube", yt, "#FF0000", "Post clips to your channel as Shorts.")}
           ${card("instagram", "Instagram", ig, "linear-gradient(45deg,#F58529,#DD2A7B,#8134AF)", "Post clips as Reels. Needs a Creator or Business account.")}
@@ -7288,7 +7376,7 @@ $("#clipdlg").addEventListener("click", e => { if (e.target === e.currentTarget)
    posting results (only what the platforms reported), agent tokens with the tools an agent may use, and the
    log of agent calls. Owner routes only: an agent token cannot reach any of them. */
 const AG_TABS = [["overview", "Overview", "home"], ["campaigns", "Campaigns", "money"], ["brandkit", "Brand kit", "sliders"], ["loop", "Automation", "bolt"], ["approvals", "Approvals", "check"], ["publishing", "Publishing", "send"], ["analytics", "Monitor", "chart"], ["activity", "Activity", "clock"], ["agents", "API & agents", "robot"]];
-function agState() { return S.ag ||= {tab: "overview", state: "", days: 14, overview: null, campList: null, campErr: "", campChecked: "", campCheckedOk: null, campCheckErr: "", campSource: "", campIntel: null, campIntelErr: "", sourceIntel: null, sourceIntelErr: "", branding: null, brandingErr: "", brandCheck: null, brandScope: "default", brandKey: "", kits: null, kitCaps: null, kitCamps: [], kitTemplates: [], kitEdit: "", kitErr: "", approvals: null, analytics: null, pubIntel: null, pubIntelErr: "", learning: null, learningErr: "", revenue: null, revenueErr: "", ops: null, opsErr: "", tokens: null, permissions: [], catalogue: [], runs: null, loop: null, loopHide: false, newToken: "", campSel: "", at: 0, err: ""}; }
+function agState() { return S.ag ||= {tab: "overview", state: "", days: 14, overview: null, campList: null, campErr: "", campChecked: "", campCheckedOk: null, campCheckErr: "", campSource: "", campIntel: null, campIntelErr: "", sourceIntel: null, sourceIntelErr: "", sourceRights: null, sourceRightsErr: "", branding: null, brandingErr: "", brandCheck: null, brandScope: "default", brandKey: "", kits: null, kitCaps: null, kitCamps: [], kitTemplates: [], kitEdit: "", kitErr: "", approvals: null, analytics: null, pubIntel: null, pubIntelErr: "", learning: null, learningErr: "", revenue: null, revenueErr: "", ops: null, opsErr: "", tokens: null, permissions: [], catalogue: [], runs: null, loop: null, loopHide: false, newToken: "", campSel: "", warmup: null, warmupErr: "", readiness: null, readinessErr: "", learnPolicy: null, deploy: null, deployErr: "", srcCheck: null, srcCheckErr: "", at: 0, err: ""}; }
 const agAccName = id => (S.accounts || []).find(a => a.id === id)?.name || id;
 async function loadAgents(quiet) {
   const g = agState(), tab = g.tab;
@@ -7297,17 +7385,19 @@ async function loadAgents(quiet) {
     if (tab === "overview") g.overview = await api("/api/agent-overview");
     else if (tab === "campaigns") {
       const bq = "/api/branding?scope=" + encodeURIComponent(g.brandScope || "default") + "&key=" + encodeURIComponent(g.brandKey || "");
-      const [o, c, ci, si, mc, br, bc] = await Promise.all([api("/api/agent-overview"),
+      const [o, c, ci, si, mc, br, bc, sr] = await Promise.all([api("/api/agent-overview"),
         api("/api/campaigns").catch(e => ({campaigns: [], __err: e.message})),
         api("/api/campaigns/intelligence?top=5").catch(e => ({__err: e.message})),
         api("/api/sources/discover?limit=5").catch(e => ({__err: e.message})),
         api("/api/my-campaigns").catch(() => null),
         api(bq).catch(e => ({__err: e.message})),
-        api("/api/branding/check").catch(() => null)]);
+        api("/api/branding/check").catch(() => null),
+        api("/api/sources/rights").catch(e => ({__err: e.message}))]);
       g.overview = o; g.campList = c.campaigns || []; g.campErr = c.__err || ""; g.campSource = c.source || "";
       g.campChecked = c.last_checked || ""; g.campCheckedOk = c.checked_ok; g.campCheckErr = c.check_error || "";
       g.campIntel = ci && !ci.__err ? ci : null; g.campIntelErr = ci?.__err || "";
       g.sourceIntel = si && !si.__err ? si : null; g.sourceIntelErr = si?.__err || "";
+      g.sourceRights = sr && !sr.__err ? sr : null; g.sourceRightsErr = sr?.__err || "";
       g.branding = br && !br.__err ? br : null; g.brandingErr = br?.__err || ""; g.brandCheck = bc || null;
       if (mc) S.mc = {list: mc.campaigns, usage: mc.usage || {}, at: Date.now()};
     }
@@ -7333,11 +7423,17 @@ async function loadAgents(quiet) {
       g.ops = op && !op.__err ? op : null; g.opsErr = op?.__err || "";
     }
     else if (tab === "publishing") {
-      const [o, pi, le] = await Promise.all([api("/api/agent-overview"),
+      const [o, pi, le, lp, wu, rd] = await Promise.all([api("/api/agent-overview"),
         api("/api/publishing/intelligence?days=90").catch(e => ({__err: e.message})),
-        api("/api/learning?days=90").catch(e => ({__err: e.message}))]);
+        api("/api/learning?days=90").catch(e => ({__err: e.message})),
+        api("/api/learning/policy").catch(e => ({__err: e.message})),
+        api("/api/warmup").catch(e => ({__err: e.message})),
+        api("/api/readiness").catch(e => ({__err: e.message}))]);
       g.overview = o; g.pubIntel = pi && !pi.__err ? pi : null; g.pubIntelErr = pi?.__err || "";
       g.learning = le && !le.__err ? le : null; g.learningErr = le?.__err || "";
+      g.learnPolicy = lp && !lp.__err ? lp.policy : null;
+      g.warmup = wu && !wu.__err ? wu : null; g.warmupErr = wu?.__err || "";
+      g.readiness = rd && !rd.__err ? rd : null; g.readinessErr = rd?.__err || "";
     }
     else if (tab === "agents") {
       const r = await api("/api/agents/tokens");
@@ -7684,14 +7780,25 @@ function agCampaigns(g) {
       ${recentChanges.length ? `<p class="help">Recent changes: ${recentChanges.slice(0, 3).map(x => esc(`${x.title || x.key}: ${(x.changes || []).join(", ")}`)).join(" | ")}</p>` : ""}
     </div>`;
   const src = g.sourceIntel || {}, srcPicks = src.candidates || [], srcErr = g.sourceIntelErr || src.problem || "";
+  const srcSum = src.summary || {};
+  const rightRows = g.sourceRights?.records || [];
   const sourceHtml = `<div class="card"><div class="card-head"><div><span class="ap-eyebrow">${ic("search")}Source discovery</span>
-      <h2>Source videos and channels to check</h2><p class="sub">Links found in saved campaign briefs, your videos and your streamers. PeakCut does not open them, start them or confirm reuse rights.</p></div>
-      <button class="btn sm" data-act="agrefresh">Refresh</button></div>
+      <h2>Source videos and channels to check</h2><p class="sub">Links found in saved campaign briefs, your videos and your streamers. Press Check links to open a few public video pages for title, length and availability. PeakCut does not download or start them. Reuse rights stay unconfirmed until you record where permission came from.</p></div>
+      <div class="ap-actions"><button class="btn sm" data-act="agsrcinspect">${ic("eye")}Check links</button><button class="btn sm" data-act="agrefresh">Refresh</button></div></div>
+      <div class="row" style="gap:8px;margin-bottom:12px"><input id="agsrc_url" maxlength="300" placeholder="Paste a video link to check" aria-label="Video link to check" style="flex:1;min-width:200px"><button class="btn sm" data-act="agsrccheck">${ic("search")}Check link</button></div>
+      ${g.srcCheck ? `<div class="ap-run"><div class="ap-rbody"><b>${esc(g.srcCheck.title || g.srcCheck.url || "Link")}</b><small>${esc(g.srcCheck.label || g.srcCheck.url || "")} · ${g.srcCheck.ok ? (g.srcCheck.is_live ? "Live now" : "Available") : esc(g.srcCheck.error || "Unavailable")}${g.srcCheck.length_seconds ? ` · ${Math.round(g.srcCheck.length_seconds / 60)} min` : ""}</small></div><span class="pill ${g.srcCheck.ok ? "ok" : "bad"}">${g.srcCheck.ok ? "available" : "check"}</span></div>` : ""}
+      ${g.srcCheckErr ? `<p class="err">${esc(g.srcCheckErr)}</p>` : ""}
+      ${srcSum.links_checked ? `<p class="help">Checked ${srcSum.links_checked} link(s): ${srcSum.links_unavailable || 0} unavailable, ${srcSum.links_live || 0} live, ${srcSum.possible_reuploads || 0} possible re-upload(s).</p>` : ""}
       ${srcErr ? `<p class="err">${esc(srcErr)}</p>` : ""}
-      ${srcPicks.length ? `<div class="ap-list">${srcPicks.map(x => `<div class="ap-run"><div class="ap-rbody"><b>${esc(x.label || x.url)}</b>
+      ${g.sourceRightsErr ? `<p class="err">${esc(g.sourceRightsErr)}</p>` : ""}
+      ${rightRows.length ? `<p class="help">Confirmed reuse rights: ${rightRows.length}. Latest reference: ${esc(rightRows[0].reference || "")} (${esc(rightRows[0].campaign_title || rightRows[0].campaign_key || "")}).</p>` : ""}
+      ${srcPicks.length ? `<div class="ap-list">${srcPicks.map(x => `<div class="ap-run"><div class="ap-rbody"><b>${esc(x.link_check?.title || x.label || x.url)}</b>
         <small>${esc(x.campaign_title || "")} · ${esc(x.platform || "")} ${esc(x.kind || "")} · ${esc(x.rights?.plain || "")}</small>
-        ${x.duplicate?.is_duplicate ? `<small>Already in your videos${x.duplicate.job_id ? ` (${esc(x.duplicate.job_id)})` : ""}: reuse that video.</small>` : ""}</div>
-        <span class="pill ${x.duplicate?.is_duplicate ? "" : "warn"}">${x.duplicate?.is_duplicate ? "seen" : "check rights"}</span></div>`).join("")}</div>`
+        ${x.rights?.can_use ? `<small>Reference: ${esc(x.rights.evidence?.reference || "")}${x.rights.evidence?.note ? ` · ${esc(x.rights.evidence.note)}` : ""}</small>` : `<div class="row" style="gap:6px;margin-top:6px"><input class="agsrc-ref" maxlength="300" placeholder="Where permission came from (required)" aria-label="Rights reference for this source" style="flex:1;min-width:180px"><button class="btn sm" data-act="agsrcrights" data-camp="${esc(x.campaign_key || "")}" data-url="${esc(x.url || "")}">${ic("check")}Confirm rights</button></div>`}
+        ${x.link_check?.checked ? `<small>${x.link_check.ok ? (x.link_check.is_live ? "Live now" : "Available") : esc(x.link_check.error || "Unavailable")}${x.link_check.length_seconds ? ` · ${Math.round(x.link_check.length_seconds / 60)} min` : ""}</small>` : ""}
+        ${x.duplicate?.is_duplicate ? `<small>Already in your videos${x.duplicate.job_id ? ` (${esc(x.duplicate.job_id)})` : ""}: reuse that video.</small>` : ""}
+        ${x.duplicate?.possible_reupload ? `<small>Possible re-upload${x.duplicate.possible_reupload_job_id || x.duplicate.same_title_job_id ? ` of ${esc(x.duplicate.possible_reupload_job_id || x.duplicate.same_title_job_id)}` : ""}: check it is the same source before using it.</small>` : ""}</div>
+        <span class="pill ${x.link_check?.checked && x.link_check.ok === false ? "bad" : x.rights?.can_use ? "ok" : x.duplicate?.is_duplicate ? "" : "warn"}">${x.link_check?.checked && x.link_check.ok === false ? "unavailable" : x.rights?.can_use ? "rights confirmed" : x.duplicate?.is_duplicate ? "seen" : "check rights"}</span></div>`).join("")}</div>`
         : srcErr ? "" : `<p class="help">No source links found in saved campaign briefs or streamers yet.</p>`}</div>`;
   const mineHtml = mine.length ? `<div class="ap-list">${mine.map(e => {
       const u = (S.mc.usage || {})[e.key] || {streamers: [], videos: 0, clips: 0, posted: 0};
@@ -7735,9 +7842,50 @@ function agPublishIntel(g) {
     <div class="split"><div><h2>Accounts</h2>${accRows || `<p class="help">Connect an account in Settings to queue posts.</p>`}</div><div><h2>Best local posting times</h2>${timesHtml}</div></div>
     <h2>Blocked waiting posts</h2>${blocked || `<p class="help">No queued post is blocked right now.</p>`}` : "";
   const learnHtml = leErr ? `<p class="err">${esc(leErr)}</p>` : tips ? `<ul class="help">${tips}</ul>` : `<p class="help">Not enough reported posts yet.</p>`;
+  const lp = g.learnPolicy || {}, lv = lp.values || {};
+  const lpBits = [];
+  if (lv.preferred_clip_length) lpBits.push(`clip length ${lv.preferred_clip_length.min}–${lv.preferred_clip_length.max} s`);
+  if ((lv.posting_times || []).length) lpBits.push(`posting times ${lv.posting_times.map(t => Array.isArray(t) ? t[1] : t).join(", ")}`);
+  if ((lv.campaign_fit || []).length) lpBits.push(`campaign fit ${lv.campaign_fit.slice(0, 3).join(", ")}`);
+  const lpHtml = !g.learnPolicy ? `<p class="help">No applied learning policy loaded yet.</p>` : lp.applied
+    ? `<div class="help"><b>Applied learning policy v${esc(String(lp.version || 0))}</b>${lp.updated_at_text ? ` · ${esc(lp.updated_at_text)}` : ""}${lpBits.length ? ` · ${esc(lpBits.join(" · "))}` : ""}</div>`
+    : `<p class="help">No learning policy has been applied yet. A recommendation needs enough reported posts and your approval.</p>`;
+  const lpBtns = `<div class="row" style="gap:8px;margin-top:8px"><button class="btn sm" data-act="aglearnapply">${ic("check")}Apply current recommendation</button>${lp.version ? `<button class="btn sm danger" data-act="aglearnrollback">${ic("x")}Roll back learning</button>` : ""}</div>`;
   return `<div class="card">${head}${piHtml}
     <h2>What past posts show</h2>${learnHtml}
-    <p class="ap-note">Suggestions describe only your own reported views and sample sizes. They are not proof of cause, and nothing is changed automatically.</p></div>`;
+    <h2>Applied learning policy</h2>${lpHtml}${lpBtns}
+    <p class="ap-note">Suggestions describe only your own reported views and sample sizes. They are not proof of cause. Learning never changes rights, approvals, caps or publishing policy.</p></div>${agReadiness(g)}${agWarmup(g)}`;
+}
+function agReadiness(g) {
+  const r = g.readiness, err = g.readinessErr || "";
+  const pill = st => st === "ok" ? "ok" : st === "blocked" || st === "missing" ? "bad" : st === "not_verified" ? "" : "warn";
+  const rows = ((r && r.accounts) || []).map(a => {
+    const items = (a.checklist || []).map(x => `<div class="ap-run"><div class="ap-rbody"><b>${esc(x.label)}</b>
+      <small>${esc(x.detail || "")}</small>${x.action ? `<small>${esc(x.action)}</small>` : ""}</div>
+      <span class="pill ${pill(x.status)}">${esc(x.status)}</span></div>`).join("");
+    return `<div class="ap-run"><div class="ap-rbody"><b>${esc(a.name || a.account)} · ${esc(a.platform_name || a.platform || "")}</b>
+      <small>Branding profile: ${esc(a.profile_source || "none")} · ${a.profile_completeness?.percent ?? 0}% of required fields</small></div>
+      <span class="pill ${pill(a.status)}">${esc(a.status)}</span></div>${items}`;
+  }).join("");
+  return `<div class="card"><div class="card-head"><div><span class="ap-eyebrow">${ic("check")}Readiness checklist</span>
+    <h2>Profile, sign-in, scopes and limits</h2><p class="sub">A local check of saved profiles, account metadata, owner limits and warm-up blockers. It does not contact a platform or change a profile. Official platform warnings are not verified and stay marked not_verified.</p></div>
+    <button class="btn sm" data-act="agrefresh">Refresh</button></div>
+    ${err ? `<p class="err">${esc(err)}</p>` : rows ? `<div class="ap-list">${rows}</div>` : `<p class="help">${esc(r?.note || "Connect a social account to see its readiness checklist.")}</p>`}
+    ${r?.limits ? `<p class="ap-note">${esc(r.limits)}</p>` : ""}</div>`;
+}
+function agWarmup(g) {
+  const w = g.warmup, err = g.warmupErr || "";
+  const rows = ((w && w.accounts) || []).map(a => `<div class="ap-run"><div class="ap-rbody"><b>${esc(a.name || a.account)} · ${esc(a.platform_name || a.platform || "")}</b>
+      <small>${a.age_days == null ? "Account age unknown" : `${a.age_days} day(s) old`} · ${esc(a.stage || "new")} stage · up to ${a.suggested_daily_cap || 1} post(s) a day, ${a.suggested_min_gap_hours || 24} h apart</small>
+      <small>Posted last 7 days: ${a.posted_7d || 0} · last 30 days: ${a.posted_30d || 0} · waiting: ${a.waiting || 0}</small>
+      ${(a.blockers || []).map(x => `<small>${esc(x)}</small>`).join("")}
+      ${(a.steps || []).slice(0, 2).map(x => `<small>${esc(x)}</small>`).join("")}</div>
+      <span class="pill ${(a.blockers || []).length ? "warn" : ""}">${esc(a.stage || "new")}</span></div>`).join("");
+  return `<div class="card"><div class="card-head"><div><span class="ap-eyebrow">${ic("clock")}Warm-up planner</span>
+    <h2>Calm first-weeks posting plan</h2><p class="sub">Suggestions from saved account age, post history and your limits. PeakCut does not create accounts or automate likes, follows, comments or messages.</p></div>
+    <button class="btn sm" data-act="agrefresh">Refresh</button></div>
+    ${err ? `<p class="err">${esc(err)}</p>` : rows ? `<div class="ap-list">${rows}</div>` : `<p class="help">${esc(w?.note || "Connect a social account to get a warm-up plan.")}</p>`}
+    ${w?.note && rows ? `<p class="ap-note">${esc(w.note)}</p>` : ""}</div>`;
 }
 function agPublishing(g) {
   if (!g.overview) return `<div class="card"><p class="help">Loading…</p></div>`;
@@ -7805,7 +7953,7 @@ function agApprovals(g) {
 }
 function agRevenueOps(g) {
   const rv = g.revenue, op = g.ops, rvErr = g.revenueErr || "", opErr = g.opsErr || "";
-  const head = `<div class="card-head"><div><span class="ap-eyebrow">${ic("money")}Revenue and operations</span><h2>Money kept apart and what needs you now</h2><p class="sub">Estimated, confirmed and paid are never mixed. Confirmed and paid need evidence you recorded.</p></div><button class="btn sm" data-act="agpatrol">${ic("check")}Run patrol</button></div>`;
+  const head = `<div class="card-head"><div><span class="ap-eyebrow">${ic("money")}Revenue and operations</span><h2>Money kept apart and what needs you now</h2><p class="sub">Estimated, confirmed and paid are never mixed. Confirmed and paid need evidence you recorded.</p></div><div class="ap-actions"><button class="btn sm" data-act="agsendreport">${ic("send")}Send report</button><button class="btn sm" data-act="agpatrol">${ic("check")}Run patrol</button></div></div>`;
   if (!rv && !op) {
     const err = rvErr || opErr;
     return `<div class="card">${head}${err ? `<p class="err">${esc(err)}</p>` : `<p class="help">Loading operations…</p>`}</div>`;
@@ -7819,10 +7967,15 @@ function agRevenueOps(g) {
     <div class="tiles"><div class="tile"><i>${ic("money")}</i><b>${mon(rv.estimated_rewards)}</b><span>Estimated, not paid</span></div><div class="tile"><i>${ic("check")}</i><b>${mon(rv.confirmed_rewards)}</b><span>Confirmed</span></div><div class="tile"><i>${ic("send")}</i><b>${mon(rv.paid_earnings)}</b><span>Paid</span></div><div class="tile"><i>${ic("warn")}</i><b>${Number(c.approvals_waiting || 0).toLocaleString()}</b><span>Approvals waiting</span></div></div>
     ${(rv.warnings || []).map(w => `<p class="help">${esc(w)}</p>`).join("")}
     ${rows ? `<div class="scroll"><table><tr><th>Campaign</th><th class="num">Reported views</th><th class="num">Estimated</th><th class="num">Confirmed</th><th class="num">Paid</th></tr>${rows}</table></div>` : `<p class="help">No campaign revenue yet.</p>`}` : "";
-  const opHtml = opErr ? `<p class="err">${esc(opErr)}</p>` : `<h2>Next actions</h2>${acts || `<p class="help">No action is waiting.${op?.last_patrol_text ? " Last patrol: " + esc(op.last_patrol_text) : ""}</p>`}`;
+  const dep = g.deploy ? `<div class="ap-list">${(g.deploy.checks || []).map(x => `<div class="ap-run"><div class="ap-rbody"><b>${esc(x.name)}</b><small>${esc(x.detail)}</small></div><span class="pill ${x.status === "pass" ? "ok" : x.status === "fail" ? "bad" : x.status === "warn" ? "warn" : ""}">${esc(x.status)}</span></div>`).join("")}</div><p class="help">${esc(g.deploy.limits || "")}</p>` : g.deployErr ? `<p class="err">${esc(g.deployErr)}</p>` : `<p class="help">Press Check deployment to read local settings and services. Nothing is sent to a platform and no secret value is shown.</p>`;
+  const opHtml = opErr ? `<p class="err">${esc(opErr)}</p>` : `<h2>Next actions</h2>${acts || `<p class="help">No action is waiting.${op?.last_patrol_text ? " Last patrol: " + esc(op.last_patrol_text) : ""}</p>`}
+    ${c.accounts_expired ? `<p class="help">Expired connections: ${c.accounts_expired}. Reconnect them in Settings > Connected accounts.</p>` : ""}
+    ${c.runs_stale ? `<p class="help">Stale runs: ${c.runs_stale}. Pause, resume or stop them in Automation.</p>` : ""}
+    <p class="help">${op?.last_report_sent_text ? `Last report sent: ${esc(op.last_report_sent_text)}. ` : ""}${op?.last_alert_text ? `Last alert sent: ${esc(op.last_alert_text)}.` : ""}</p>
+    <h2>Deployment check</h2>${dep}<div class="row" style="margin-top:8px"><button class="btn sm" data-act="agdeploy">${ic("check")}Check deployment</button></div>`;
   return `<div class="card">${head}${rvHtml}
     ${opHtml}
-    <p class="ap-note">The patrol refreshes the local learning profile and saves a report. It never starts, approves or publishes anything.</p></div>`;
+    <p class="ap-note">The patrol refreshes the local learning profile, saves a report and sends new high-priority alerts only when Discord or Telegram is set up in Settings. It never starts, approves or publishes anything.</p></div>`;
 }
 function agAnalytics(g) {
   if (!g.analytics) return `<div class="card"><p class="help">Loading…</p></div>`;
@@ -8619,6 +8772,74 @@ document.addEventListener("click", async e => {
       finally { b.disabled = false; }
       return loadAgents();
     }
+    if (a === "agsendreport") {
+      b.disabled = true;
+      try { const r = await send("/api/operations/report", {}); toast(r.message || (r.ok ? "Report sent." : "Report not sent."), r.ok ? "ok" : "warn"); }
+      catch (e) { toast(e.message, "bad"); }
+      finally { b.disabled = false; }
+      return loadAgents();
+    }
+    if (a === "agsrcinspect") {
+      b.disabled = true;
+      try {
+        const g = agState();
+        const r = await api("/api/sources/discover?limit=5&inspect=1");
+        g.sourceIntel = r; g.sourceIntelErr = r.problem || "";
+        const s = r.summary || {};
+        toast(`Checked ${s.links_checked || 0} link(s)${s.links_unavailable ? `, ${s.links_unavailable} unavailable` : ""}.`, "ok");
+      } catch (e) { toast(e.message, "bad"); }
+      finally { b.disabled = false; }
+      return loadAgents();
+    }
+    if (a === "agsrccheck") {
+      const url = ($("#agsrc_url")?.value || "").trim();
+      if (!url) return toast("Paste a video link first.", "bad");
+      b.disabled = true;
+      try {
+        const g = agState();
+        g.srcCheck = await send("/api/sources/check", {url}); g.srcCheckErr = "";
+      } catch (e) { const g = agState(); g.srcCheck = null; g.srcCheckErr = e.message; }
+      finally { b.disabled = false; }
+      return drawAgents();
+    }
+    if (a === "agsrcrights") {
+      const row = b.closest(".ap-run"), input = row?.querySelector(".agsrc-ref");
+      const reference = (input?.value || "").trim();
+      if (!reference) { toast("Add where the permission came from first.", "bad"); input?.focus(); return; }
+      b.disabled = true;
+      try {
+        await send("/api/sources/rights", {campaign_key: d.camp || "", url: d.url || "", reference});
+        toast("Reuse rights recorded with your written reference.", "ok");
+        await loadAgents();
+      } catch (e) { toast("Couldn't save the rights confirmation: " + e.message, "bad"); }
+      finally { b.disabled = false; }
+      return;
+    }
+    if (a === "aglearnapply") {
+      if (!await ask("Apply the current learning recommendation?", "This saves the versioned learning values for ranking, clip length/style and posting times. It needs enough reported posts. It never changes rights, approvals, caps or publishing policy.", "Apply", false)) return;
+      b.disabled = true;
+      try {
+        const r = await send("/api/learning/versioned-refresh", {apply: true, owner_approved: true});
+        toast(r.applied ? `Learning policy v${r.version} applied.` : (r.recommendation_only ? "Not enough reported posts yet. Recommendation saved only." : "Saved."), r.applied ? "ok" : "warn");
+      } catch (e) { toast(e.message, "bad"); }
+      finally { b.disabled = false; }
+      return loadAgents();
+    }
+    if (a === "aglearnrollback") {
+      if (!await ask("Roll back learning?", "Restores the learning values from before the last approved update. A new audit row is kept. Rights, approval, caps and publishing settings are not touched.", "Roll back", true)) return;
+      b.disabled = true;
+      try { const r = await send("/api/learning/rollback", {}); toast(`Learning rolled back. New policy version v${r.version}.`, "ok"); }
+      catch (e) { toast(e.message, "bad"); }
+      finally { b.disabled = false; }
+      return loadAgents();
+    }
+    if (a === "agdeploy") {
+      b.disabled = true;
+      try { const g = agState(); g.deploy = await api("/api/deployment/verify"); g.deployErr = ""; }
+      catch (e) { const g = agState(); g.deploy = null; g.deployErr = e.message; }
+      finally { b.disabled = false; }
+      return drawAgents();
+    }
     if (a === "agkitcreate") {
       const g = agState(), val = id => ($("#" + id)?.value || "").trim();
       const cam = val("kit_camp");
@@ -8896,6 +9117,55 @@ document.addEventListener("click", async e => {
     if (a === "appsave") {
       await send("/api/apps", {platform: d.p, client_id: $("#app_id").value, client_secret: $("#app_secret").value, config_id: $("#app_config")?.value ?? null, open: $("#app_open")?.checked ?? null}, "PUT");
       S.setupOpen = ""; S.status = await api("/api/status"); toast("Saved. People can connect now.", "ok"); return drawSettings();
+    }
+    if (a === "clcreate") {
+      const platforms = $$("[data-clplat]:checked").map(i => i.value);
+      if (!platforms.length) return toast("Tick at least one platform for the link.", "bad");
+      const r = await send("/api/connect-links", {label: $("#cl_label")?.value || "", platforms,
+        expires_hours: Number($("#cl_hours")?.value || 24), max_connections: Number($("#cl_max")?.value || 100)});
+      S.newLink = r.link || null; toast("Connect link made. Copy it and open it in your browser.", "ok"); return drawSettings();
+    }
+    if (a === "clnewdone") { S.newLink = null; return drawSettings(); }
+    if (a === "clrevoke") {
+      if (!await ask("Turn off this connect link?", "Nobody can connect another account with it. Accounts already connected stay connected.", "Turn off link", true)) return;
+      await api(`/api/connect-links/${encodeURIComponent(d.id)}`, {method:"DELETE"});
+      if (S.newLink?.id === d.id) S.newLink = null;
+      toast("Connect link turned off", "ok"); return drawSettings();
+    }
+    if (a === "accapply") {
+      S.accFilter = {platform: $("#acc_platform")?.value || "", status: $("#acc_status")?.value || "", scope: $("#acc_scope")?.value || ""};
+      return drawSettings();
+    }
+    if (a === "accclear") { S.accFilter = {}; return drawSettings(); }
+    if (a === "accpickall") { $$("[data-accpick]").forEach(i => { i.checked = true; }); return; }
+    if (a === "accpicknone") { $$("[data-accpick]").forEach(i => { i.checked = false; }); return; }
+    if (a === "accpause") {
+      await send("/api/accounts/bulk", {action: d.v === "1" ? "pause" : "resume", account_ids: [d.id]});
+      toast(d.v === "1" ? "Account paused. It will not post until resumed." : "Account resumed.", "ok");
+      await tick(); return drawSettings();
+    }
+    if (a === "accbulk") {
+      const ids = $$("[data-accpick]:checked").map(i => i.value);
+      if (!ids.length) return toast("Tick at least one account first.", "bad");
+      const body = {action: d.k, account_ids: ids};
+      if (d.k === "limits") {
+        const cap = prompt(`Daily posting cap for ${ids.length} account(s) (1-20, blank = server default)`, "");
+        if (cap === null) return;
+        const gap = prompt(`Minimum gap in minutes between posts for ${ids.length} account(s) (0-1440, blank = none)`, "");
+        if (gap === null) return;
+        body.daily_cap = cap === "" ? null : Number(cap);
+        body.min_gap_min = gap === "" ? null : Number(gap);
+      }
+      if (d.k === "eligibility") {
+        const val = prompt(`Campaign IDs these ${ids.length} account(s) may post (comma separated, blank = all campaigns)`, "");
+        if (val === null) return;
+        body.campaigns = val.split(",").map(x => x.trim()).filter(Boolean);
+      }
+      if (d.k === "disconnect" && !await ask(`Disconnect ${ids.length} account(s)?`, "Only the selected accounts are removed. Their tokens are not revoked on the platform.", "Disconnect selected", true)) return;
+      if (d.k === "pause" && !await ask(`Pause ${ids.length} account(s)?`, "Paused accounts are skipped for new posts. Existing posts are not removed.", "Pause selected")) return;
+      const r = await send("/api/accounts/bulk", body);
+      toast(`${r.updated_count ?? 0} account(s) updated.`, "ok");
+      await tick(); return drawSettings();
     }
     if (a === "bell") return openBell();
     if (a === "feedback") return openFeedback("bug");

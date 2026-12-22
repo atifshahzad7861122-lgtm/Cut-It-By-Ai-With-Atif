@@ -5,6 +5,7 @@ Everything under /api, /media and /oauth needs a session, except /api/auth/* and
 import contextlib
 import hashlib
 import hmac
+import html as _html
 import ipaddress
 import json
 import os
@@ -26,7 +27,7 @@ from . import admin as admins
 from . import campaign_rules, campaigns, discover
 from . import account, load, shortcut, updates
 from . import (accounts, agenttools, ai, alerts, analytics, approvals, auth, brain, brand_kits, branding, brands, config,
-               profile_updates,
+               connect_links, profile_updates,
                creators, ctx, curation, db, drive,
                facecam_detect, jobs, layouts, live, media, posting, profiles, render, safe,
                styling, subtitles, templates, transcribe, usage, whop, earnings, storage)
@@ -43,7 +44,12 @@ def _quiet(fn):
 
 app = FastAPI(title="Cut it by Ai With Atif", docs_url=None, redoc_url=None, openapi_url=None)
 WEB = config.ROOT / "web"
-OPEN = ("/api/auth/", "/pub/", "/api/public", "/auth/google/", "/auth/verify", "/brand/", "/assets/", "/webhooks/meta/", "/healthz", "/favicon.ico", "/favicon.svg", "/manifest.json", "/robots.txt", "/sitemap.xml")
+OPEN = ("/api/auth/", "/pub/", "/api/public", "/auth/google/", "/auth/verify", "/brand/", "/assets/", "/webhooks/meta/",
+        "/healthz", "/favicon.ico", "/favicon.svg", "/manifest.json", "/robots.txt", "/sitemap.xml",
+        "/connect/",
+        # OAuth callbacks are public because a bulk connect link is opened in a browser with no dashboard login.
+        # Each callback checks its random single-use state and works only for the owner tied to that state.
+        "/oauth/youtube/callback", "/oauth/instagram/callback", "/oauth/tiktok/callback")
 PAGES = {"/": "landing.html", "/login": "auth.html", "/signup": "auth.html", "/reset": "reset.html",
          "/legal": "legal.html", "/privacy": "legal.html", "/terms": "legal.html", "/acceptable-use": "legal.html",
          "/data-deletion": "legal.html"}
@@ -267,7 +273,7 @@ class Gate:
                     # redirects and errors are never kept by a CDN: a "not found" for a clip that is still being
                     # made, or a sign-in redirect, must not be shown to anyone later
                     h.append((b"cache-control", b"private, no-store"))
-                if path.startswith(("/app", "/admin", "/api/", "/auth/", "/reset", "/media/")):
+                if path.startswith(("/app", "/admin", "/api/", "/auth/", "/reset", "/media/", "/connect/")):
                     h.append((b"x-robots-tag", b"noindex, nofollow"))
             await send(message)
 
@@ -495,6 +501,17 @@ def _admin(request: Request):
     if not u or not u.is_admin or u.disabled:
         raise HTTPException(404)
     return u
+
+
+def _req_admin(request: Request) -> bool:
+    """Is this browser signed in as an admin? Public link pages ask this too."""
+    u = getattr(request.state, "user", None)
+    return bool(u and u.is_admin and not u.disabled)
+
+
+def _link_admin(request: Request, row: dict) -> bool:
+    """Can this browser use a closed platform through this link? Only an admin, and only on the admin's own link."""
+    return _req_admin(request) and accounts.user_is_admin(str((row or {}).get("user") or ""))
 
 
 def _need_verified():
@@ -2146,11 +2163,20 @@ def campaign_intelligence(top: int = 5, platform: str = "", min_score: str = "",
 
 
 @app.get("/api/sources/discover")
-def sources_discover(campaign_key: str = "", limit: int = 20, campaigns_limit: int = 5):
-    """Candidate source videos and channels for saved campaigns, with a rights guard and duplicate check."""
+def sources_discover(campaign_key: str = "", limit: int = 20, campaigns_limit: int = 5, inspect: bool = False,
+                     inspect_limit: int = 10):
+    """Candidate source videos and channels for saved campaigns, with a rights guard and duplicate check.
+
+    With inspect=1 it also opens up to a few public video links for their title, length and availability.
+    """
     from . import source_discovery
     _throttle("srcdiscover:" + ctx.uid(), 20, 60)
+    if inspect:
+        _throttle("srcinspect:" + ctx.uid(), 6, 60)
     try:
+        if inspect:
+            return source_discovery.discover(campaign_key=campaign_key, limit=limit, campaigns_limit=campaigns_limit,
+                                             inspect=True, inspect_limit=inspect_limit)
         return source_discovery.discover(campaign_key=campaign_key, limit=limit, campaigns_limit=campaigns_limit)
     except LookupError:
         raise HTTPException(404, "That campaign is not saved here. Evaluate it first, or open My campaigns.")
@@ -2158,6 +2184,47 @@ def sources_discover(campaign_key: str = "", limit: int = 20, campaigns_limit: i
         raise HTTPException(400, str(e))
     except Exception as e:  # noqa: BLE001
         raise HTTPException(503, "Couldn't look for source videos just now: " + safe.friendly(e, 200))
+
+
+@app.post("/api/sources/check")
+def sources_check(body: dict = Body(...)):
+    """Read one public video link page for its title, length and availability. Nothing is downloaded or posted."""
+    _need_verified()
+    _throttle("srccheck:" + ctx.uid(), 20, 60)
+    url = str((body or {}).get("url") or "").strip()
+    try:
+        from . import source_discovery
+        return source_discovery.check_url(url)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(503, "Couldn't check that link just now: " + safe.friendly(e, 200))
+
+
+@app.post("/api/sources/rights")
+def sources_rights_confirm(body: dict = Body(...)):
+    """Owner records that reuse rights for one linked source are confirmed, with a written reference."""
+    _need_verified()
+    _throttle("srcrights:" + ctx.uid(), 20, 60)
+    body = body or {}
+    try:
+        from . import source_discovery
+        return {"rights": source_discovery.confirm_rights(
+            campaign_key=str(body.get("campaign_key") or ""), url=str(body.get("url") or ""),
+            reference=str(body.get("reference") or ""), note=str(body.get("note") or ""))}
+    except LookupError:
+        raise HTTPException(404, "That campaign is not saved here. Evaluate it first, or open My campaigns.")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(503, "Couldn't save the rights confirmation just now: " + safe.friendly(e, 200))
+
+
+@app.get("/api/sources/rights")
+def sources_rights_list(campaign_key: str = ""):
+    """Owner view of saved reuse-rights confirmations, with their written references."""
+    from . import source_discovery
+    return source_discovery.rights_records(campaign_key=campaign_key)
 
 
 @app.get("/api/campaigns/{camp}")
@@ -2417,6 +2484,23 @@ def my_campaign_rules_save(key: str, body: dict = Body(...)):
     _throttle("ccamp:" + ctx.uid(), 60, 600)
     try:
         return campaign_rules.save(key, body)
+    except LookupError:
+        raise HTTPException(404, "That campaign isn't in your campaigns any more.")
+    except ValueError as er:
+        raise HTTPException(400, str(er))
+
+
+@app.post("/api/my-campaigns/{key}/rules/file")
+def my_campaign_rules_file(key: str, body: dict = Body(...)):
+    """Read an uploaded rules file (PDF, TXT, Markdown or CSV) and save its text as a new rules version."""
+    _need_verified()
+    _throttle("ccamp:" + ctx.uid(), 20, 600)
+    body = body or {}
+    try:
+        got = campaign_rules.extract_upload(str(body.get("filename") or ""),
+                                            str(body.get("content_base64") or body.get("data") or ""))
+        saved = campaign_rules.save(key, {"document_text": got["text"], "document": got})
+        return {"rules": saved, "document": saved.get("document") or {}}
     except LookupError:
         raise HTTPException(404, "That campaign isn't in your campaigns any more.")
     except ValueError as er:
@@ -3151,6 +3235,43 @@ def remove_account(aid: str, revoke: int = 0):
         return {"ok": True, "id": aid, "disconnected": False}
 
 
+@app.post("/api/accounts/bulk")
+def bulk_accounts(body: dict = Body(...)):
+    """Owner bulk actions: limits, campaign assignment, pause/resume or disconnect for many accounts."""
+    try:
+        return accounts.bulk_update(body.get("account_ids") or body.get("ids") or [], str(body.get("action") or ""),
+                                    daily_cap=body.get("daily_cap"), min_gap_min=body.get("min_gap_min"),
+                                    campaigns=body.get("campaigns") if "campaigns" in body else body.get("allowlist"),
+                                    paused=body.get("paused"))
+    except (ValueError, TypeError) as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/api/connect-links")
+def connect_link_list():
+    return {"links": connect_links.list_links(ctx.uid())}
+
+
+@app.post("/api/connect-links")
+def connect_link_new(request: Request, body: dict = Body(...)):
+    try:
+        link = connect_links.create_link(ctx.uid(), label=body.get("label") or "",
+                                         platforms=body.get("platforms"),
+                                         expires_hours=body.get("expires_hours", 24),
+                                         max_connections=body.get("max_connections", 100),
+                                         admin=_req_admin(request))
+    except (ValueError, TypeError) as e:
+        raise HTTPException(400, str(e))
+    return {"link": link, "url": link.get("url", "")}
+
+
+@app.delete("/api/connect-links/{link_id}")
+def connect_link_revoke(link_id: str):
+    try:
+        return connect_links.revoke_link(ctx.uid(), link_id)
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+
 
 # ---------------------------------------------------------------- agents (Phase 2: a controlled door)
 # An agent gets a token, not the owner's sign-in. The token belongs to one user and carries its own permissions
@@ -3303,6 +3424,54 @@ def learning_rollback(body: dict = Body(...)):
         raise HTTPException(400, str(e))
 
 
+@app.get("/api/learning/policy")
+def learning_policy_get():
+    """The learning values the owner approved, with version and time. Read only."""
+    from . import autonomy
+    return {"policy": autonomy.learning_policy(user=ctx.uid())}
+
+
+@app.get("/api/warmup")
+def warmup_get(account: str = ""):
+    """Suggested warm-up posting limits per connected account. Read only; nothing is automated or posted."""
+    _throttle("warmup:" + ctx.uid(), 30, 60)
+    try:
+        from . import warmup
+        return warmup.plan(account=account, user=ctx.uid())
+    except LookupError:
+        raise HTTPException(404, "No connected account with that id.")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(503, "Couldn't build the warm-up plan just now: " + safe.friendly(e, 200))
+
+
+@app.get("/api/readiness")
+def readiness_get(account: str = "", campaign_key: str = ""):
+    """Read-only checklist: profile completeness, OAuth health, scopes, limits and warnings. Changes nothing."""
+    _throttle("readiness:" + ctx.uid(), 30, 60)
+    try:
+        from . import readiness
+        return readiness.check(account=account, campaign_key=campaign_key, user=ctx.uid())
+    except LookupError:
+        raise HTTPException(404, "That account or campaign is not saved here.")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(503, "Couldn't build the readiness checklist just now: " + safe.friendly(e, 200))
+
+
+@app.get("/api/deployment/verify")
+def deployment_verify_get():
+    """Safe read-only deployment checklist. Nothing is sent to a platform and no secret value is shown."""
+    _throttle("deploy:" + ctx.uid(), 12, 60)
+    try:
+        from . import deployment
+        return deployment.verify(user=ctx.uid())
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(503, "Couldn't check the deployment just now: " + safe.friendly(e, 200))
+
+
 @app.get("/api/autonomy/settings")
 def autonomy_settings_get():
     from . import autonomy
@@ -3384,6 +3553,25 @@ def autonomy_report_get(date: str = ""):
             "sheets": rep.get("sheets")}
 
 
+@app.get("/api/autonomy/report.xlsx")
+def autonomy_report_download(date: str = ""):
+    """Owner-only Excel download of the daily report. Same workbook as the local and Drive export."""
+    from . import autonomy
+    _throttle("autonomyreport:" + ctx.uid(), 20, 60)
+    try:
+        rep = autonomy.daily_report(date=date or None)
+        from . import xlsx
+        book = xlsx.build(rep.get("sheets") or [])
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(503, "Couldn't make the Excel report just now: " + safe.friendly(e, 200))
+    filename = f"PeakCut-daily-{rep.get('date') or date or 'report'}.xlsx"
+    return Response(content=book, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f'attachment; filename="{filename}"',
+                             "Cache-Control": "private, no-store"})
+
+
 @app.get("/api/revenue")
 def revenue_get():
     """Estimated, confirmed and paid money kept apart, with a row per campaign and evidence details."""
@@ -3404,7 +3592,8 @@ def revenue_import(body: dict = Body(...)):
     text = body.get("csv") if isinstance(body, dict) else None
     try:
         from . import revenue
-        return revenue.import_statement(csv_text=text, rows=rows, user=ctx.uid())
+        return revenue.import_statement(csv_text=text, rows=rows, user=ctx.uid(),
+                                        preview=bool(isinstance(body, dict) and body.get("preview")))
     except ValueError as e:
         raise HTTPException(400, str(e))
     except Exception as e:  # noqa: BLE001
@@ -3447,6 +3636,18 @@ def operations_patrol():
         return operations.patrol(user=ctx.uid())
     except Exception as e:  # noqa: BLE001
         raise HTTPException(503, "Couldn't run the patrol just now: " + safe.friendly(e, 200))
+
+
+@app.post("/api/operations/report")
+def operations_report_send():
+    """Send the current operations report to the channels set up in Settings. Sends nothing when none is set."""
+    _need_verified()
+    _throttle("opsreport:" + ctx.uid(), 6, 60)
+    try:
+        from . import operations
+        return operations.send_report(user=ctx.uid())
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(503, "Couldn't send the report just now: " + safe.friendly(e, 200))
 
 
 @app.get("/api/supervisor/preflight")
@@ -3726,6 +3927,221 @@ def drive_connect_callback(code: str = "", state: str = "", error: str = "", err
     return RedirectResponse("/app/settings/storage?drive_connected=1", 303)
 
 
+# ---------------------------------------------------------------- bulk connect links (public, token in the path)
+# One link made by the owner can connect many accounts. The link is a bearer capability: it works in any browser
+# without a dashboard login, but only for the owner's workspace, only for its platforms, and only until expiry,
+# revoke or its connection limit. It never contains app secrets or account tokens.
+LINK_CSS = """
+:root{--bg:#f5f2ea;--card:#fffdf8;--text:#20241f;--muted:#5d655b;--line:#ddd6c8;--brand:#255f3a;--brand-deep:#1b4a2c;
+--ok:#1f6b3d;--bad:#9b2c2c;--badbg:#fbeceb;--okbg:#eaf5ee}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif}
+.wrap{max-width:680px;margin:0 auto;padding:28px 16px 48px}.top{display:flex;align-items:center;gap:10px;margin-bottom:18px}
+.top img{width:34px;height:34px;border-radius:8px}.top b{font-size:17px}.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:22px}
+h1{font-size:23px;margin:0 0 8px}h2{font-size:17px;margin:0 0 8px}p{margin:0 0 12px}.sub{color:var(--muted);font-size:13.5px}
+.note{border-radius:10px;padding:11px 13px;margin:0 0 14px;font-size:14px}.note.bad{background:var(--badbg);color:var(--bad)}
+.note.ok{background:var(--okbg);color:var(--ok)}.note.info{background:#f1efe7;color:var(--text)}
+.plat{border:1px solid var(--line);border-radius:12px;padding:15px;margin:0 0 12px;background:#fff}
+.plat .row{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}.plat b{font-size:16px}
+.btn{display:inline-block;border:1px solid var(--line);border-radius:9px;padding:9px 14px;background:#fff;color:var(--text);
+font:inherit;font-weight:600;text-decoration:none;cursor:pointer}.btn:hover{background:#f1efe7;color:var(--brand-deep)}
+.btn.primary{background:var(--brand);border-color:var(--brand);color:#fff}.btn.primary:hover{background:var(--brand-deep);color:#fff}
+.btn[disabled]{opacity:.5;cursor:not-allowed}.choices label{display:flex;gap:9px;align-items:flex-start;padding:8px 0;border-top:1px solid var(--line)}
+.choices input{margin-top:3px}.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.accounts{list-style:none;padding:0;margin:0}.accounts li{padding:7px 0;border-top:1px solid var(--line);font-size:14px}
+.tag{display:inline-block;font-size:12px;padding:2px 8px;border-radius:999px;background:#f1efe7;color:var(--muted);margin-left:6px}
+form{display:inline;margin:0}.foot{color:var(--muted);font-size:12.5px;margin-top:18px}
+"""
+
+
+def _link_base(token: str) -> str:
+    return "/connect/" + token
+
+
+def _link_redirect(path: str, **q):
+    from urllib.parse import urlencode as _ue
+    clean = {k: str(v)[:400] for k, v in q.items() if v not in (None, "")}
+    return RedirectResponse(path + ("?" + _ue(clean) if clean else ""), 303)
+
+
+def _link_page_response(token: str, *, error: str = "", connected: str = "", review: str = "", admin: bool = False):
+    row = connect_links.resolve_token(token)
+    if not row:
+        body = ("<!doctype html><html lang='en'><meta charset='utf-8'><meta name='robots' content='noindex'>"
+                "<meta name='viewport' content='width=device-width,initial-scale=1'><title>Connect link not found</title>"
+                f"<style>{LINK_CSS}</style><div class='wrap'><div class='card'><h1>This connect link is not valid</h1>"
+                "<p>Check the address, or ask the owner for a new link.</p></div></div></html>")
+        return HTMLResponse(body, 404, headers={"Cache-Control": "private, no-store"})
+    link = connect_links.public_link(token) or connect_links._public(row)
+    base = _link_base(token)
+    esc = _html.escape
+    status = link.get("status", "active")
+    pending, pend_err = None, ""
+    if review and status == "active":
+        try:
+            with ctx.as_user(row["user"]):
+                pending = accounts.pending_public(review, link_id=row["id"])
+        except LookupError as e:
+            pend_err = str(e) or "This sign-in confirmation was not found. Press Connect again."
+        except ValueError as e:
+            pend_err = str(e) or "This sign-in confirmation expired. Press Connect again."
+    notes = []
+    if error:
+        notes.append(f"<div class='note bad' role='alert'>{esc(str(error)[:420])}</div>")
+    if connected:
+        name = connect_links.PLATFORM_NAMES.get(connected, "Social")
+        msg = f"{name} account connected. You can connect another account below."
+        if status == "full":
+            msg += " This link has now reached its account limit."
+        notes.append(f"<div class='note ok' role='status'>{esc(msg)}</div>")
+    if pend_err:
+        notes.append(f"<div class='note bad' role='alert'>{esc(pend_err)}</div>")
+    if status == "revoked":
+        notes.append("<div class='note bad'>This connect link was turned off by its owner.</div>")
+    elif status == "expired":
+        notes.append("<div class='note bad'>This connect link has expired. Ask the owner for a new link.</div>")
+    elif status == "full":
+        notes.append("<div class='note info'>This link has reached its account limit. Already connected accounts stay connected.</div>")
+    title = "Connect social accounts"
+    label = link.get("label") or ""
+    label_html = f"<p class='sub'>{esc(label)}</p>" if label else ""
+    pending_html = ""
+    if pending:
+        choices = "".join(
+            f"<label><input type='checkbox' name='account_ids' value='{esc(c.get('id', ''))}' "
+            f"{'checked' if len(pending.get('candidates') or []) == 1 else ''}>"
+            f"<span><b>{esc(c.get('name') or 'YouTube channel')}</b><br><span class='sub'>Channel ID "
+            f"{esc(c.get('provider_account_id') or '')}{(' · ' + esc(c.get('handle'))) if c.get('handle') else ''}</span></span></label>"
+            for c in (pending.get("candidates") or []))
+        steps = " ".join(str(x) for x in (pending.get("use_another_account_steps") or []))
+        pending_html = f"""<div class="plat" style="margin-top:16px">
+          <h2>Confirm the YouTube channel to connect</h2>
+          <p class="sub">Check the channel below. Nothing is saved until you press Confirm. To use a different Google account, press Cancel and then Connect YouTube again; Google shows its account chooser.</p>
+          <form method="post" action="{esc(base)}/confirm">
+            <input type="hidden" name="pending_id" value="{esc(pending['pending_id'])}">
+            <div class="choices">{choices}</div>
+            <p class="sub">{esc(steps)}</p>
+            <div class="actions"><button class="btn primary" type="submit">Confirm and connect</button></div>
+          </form>
+          <form method="post" action="{esc(base)}/cancel" style="display:block;margin-top:8px">
+            <input type="hidden" name="pending_id" value="{esc(pending['pending_id'])}">
+            <button class="btn" type="submit">Cancel</button>
+          </form>
+        </div>"""
+    plat_html = ""
+    if status == "active":
+        hints = {
+            "youtube": "Google shows its account chooser, so you can pick another Google account already signed in to this browser. One Google account with more than one channel asks you to tick the channels on this page.",
+            "instagram": "Sign in with the Instagram or Facebook account you want to connect. If the browser is already signed in to a different account, choose “Add another account” on Meta's page, or use a private window.",
+            "tiktok": "TikTok may use the account already signed in to this browser. To add a different account, sign out of TikTok first or use a private window, then press Connect again.",
+        }
+        for pf in link.get("platforms") or []:
+            name = connect_links.PLATFORM_NAMES.get(pf, pf)
+            if accounts.can_connect(pf):
+                if accounts.app_open(pf) or admin:
+                    action = f'<a class="btn primary" href="{esc(base)}/start/{pf}">Connect {esc(name)}</a>'
+                else:
+                    action = '<span class="tag">Only an admin can use this while it is kept to testers</span>'
+            else:
+                action = f'<span class="tag">Not set up on this server yet</span>'
+            plat_html += (f'<div class="plat"><div class="row"><div><b>{esc(name)}</b>'
+                          f'<p class="sub" style="margin:4px 0 0">{esc(hints.get(pf, ""))}</p></div><div>{action}</div></div></div>')
+        plat_html += ('<p class="sub">Connected an account? Press “Connect another account” for the platform again. '
+                      'Every account is saved separately. A second sign-in with the same account updates its sign-in '
+                      'and keeps its limits and campaign settings.</p>')
+    connected_rows = [x for x in (link.get("connected") or []) if isinstance(x, dict)]
+    conn_html = ""
+    if connected_rows:
+        items = "".join(
+            f"<li><b>{esc(x.get('name') or 'Account')}</b>"
+            f"<span class='tag'>{esc(connect_links.PLATFORM_NAMES.get(x.get('platform'), x.get('platform') or ''))}</span></li>"
+            for x in connected_rows[-20:])
+        conn_html = (f"<div style='margin-top:18px'><h2>Connected with this link ({link.get('connections', 0)})</h2>"
+                     f"<ul class='accounts'>{items}</ul></div>")
+    until = time.strftime("%d %b %Y, %H:%M UTC", time.gmtime(float(link.get("expires_at") or 0)))
+    remaining = max(0, int(link.get("max_connections") or 0) - len(connected_rows))
+    body = f"""<!doctype html><html lang="en"><meta charset="utf-8">
+<meta name="robots" content="noindex,nofollow"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="strict-origin-when-cross-origin"><title>{esc(title)} · Cut it by Ai With Atif</title>
+<style>{LINK_CSS}</style><div class="wrap">
+<div class="top"><img src="/brand/cut-it-icon-64.png" alt=""><b>Cut it by Ai With Atif</b></div>
+<div class="card"><h1>{esc(title)}</h1>{label_html}{''.join(notes)}
+<p class="sub">Link works until {esc(until)}. Accounts left on this link: {remaining}. Use this page in the browser where your accounts are already signed in.</p>
+{plat_html}{pending_html}{conn_html}
+<p class="foot">This page needs no Cut it by Ai With Atif sign-in. The link is like a key: share it only with people you trust. The owner can turn it off at any time. Passwords are entered only on the platform's own page and are never seen by Cut it by Ai With Atif.</p>
+</div></div></html>"""
+    return HTMLResponse(body, headers={"Cache-Control": "private, no-store", "Pragma": "no-cache"})
+
+
+@app.get("/connect/{token}")
+def connect_link_page(request: Request, token: str, error: str = "", connected: str = "", review: str = ""):
+    row = connect_links.resolve_token(token)
+    return _link_page_response(token, error=error[:420], connected=connected[:20], review=review[:120],
+                               admin=_link_admin(request, row) if row else False)
+
+
+@app.get("/connect/{token}/start/{platform}")
+def connect_link_start(request: Request, token: str, platform: str):
+    if platform not in accounts.PLATFORM_NAMES:
+        raise HTTPException(404)
+    base = _link_base(token)
+    row = connect_links.resolve_token(token)
+    if not row:
+        raise HTTPException(404, "This connect link is not valid.")
+    try:
+        if not accounts.can_connect(platform):
+            raise ValueError(f"Connecting {accounts.PLATFORM_NAMES[platform]} isn't set up on this server yet. Ask the owner to set up the server's app.")
+        _throttle("connect-link:" + str(row.get("id") or ""), 60, 600)
+        state, link_row = connect_links.start_state(token, platform, admin=_req_admin(request))
+        url = accounts.authorization_url(platform, state)
+    except LookupError:
+        raise HTTPException(404, "This connect link is not valid.") from None
+    except ValueError as e:
+        return _link_redirect(base, error=str(e))
+    return RedirectResponse(url, 303)
+
+
+@app.post("/connect/{token}/confirm")
+async def connect_link_confirm(token: str, request: Request):
+    row = connect_links.resolve_token(token)
+    if not row:
+        raise HTTPException(404, "This connect link is not valid.")
+    base = _link_base(token)
+    form = await request.form()
+    pid = str(form.get("pending_id") or "")
+    ids = [str(x) for x in form.getlist("account_ids") if str(x).strip()]
+    try:
+        connect_links.ensure_active(row["id"])
+        if not accounts.app_open("youtube") and not _link_admin(request, row):
+            raise ValueError("YouTube is kept to testers only right now. Only an admin can use this connect link for it.")
+        _throttle("connect-link:" + str(row.get("id") or ""), 60, 600)
+        with ctx.as_user(row["user"]):
+            result = accounts.pending_confirm(pid, ids, link_id=row["id"])
+        connect_links.record_accounts(row["id"], result.get("accounts") or [])
+    except HTTPException:
+        raise
+    except LookupError as e:
+        return _link_redirect(base, error=str(e) or "This sign-in confirmation was not found. Press Connect again.")
+    except Exception as e:  # noqa: BLE001
+        return _link_redirect(base, error=safe.friendly(e, 360))
+    return _link_redirect(base, connected="youtube")
+
+
+@app.post("/connect/{token}/cancel")
+async def connect_link_cancel(token: str, request: Request):
+    row = connect_links.resolve_token(token)
+    if not row:
+        raise HTTPException(404, "This connect link is not valid.")
+    base = _link_base(token)
+    form = await request.form()
+    pid = str(form.get("pending_id") or "")
+    try:
+        with ctx.as_user(row["user"]):
+            accounts.pending_cancel(pid, link_id=row["id"])
+    except Exception:  # noqa: BLE001 - cancel is best effort and saves nothing
+        pass
+    return _link_redirect(base)
+
+
 # ---------------------------------------------------------------- connecting YouTube, Instagram and TikTok
 # Connect sends the browser to the platform's own sign-in page; the platform sends it back here, and the person lands
 # on Settings, Connected apps, with the account added (or a message saying what went wrong).
@@ -3749,11 +4165,42 @@ def connect_start(request: Request, platform: str, profile: int = 0, login_hint:
 
 
 @app.get("/oauth/{platform}/callback")
-def connect_callback(platform: str, code: str = "", state: str = "", error: str = "", error_description: str = "",
-                     error_reason: str = ""):
+def connect_callback(request: Request, platform: str, code: str = "", state: str = "", error: str = "",
+                     error_description: str = "", error_reason: str = ""):
     if platform not in accounts.PLATFORM_NAMES:
         raise HTTPException(404)
     name = accounts.PLATFORM_NAMES[platform]
+    link_row = connect_links.consume_state(state, platform)
+    if link_row:
+        link_path = connect_links.link_path(link_row)
+        if not link_path:
+            raise HTTPException(404, "This connect link is not valid.")
+        if error or not code:
+            why = "you cancelled" if error in ("access_denied",) or error_reason == "user_denied" else (error_description or error or "no sign-in code came back")
+            return _link_redirect(link_path, error=f"{name} was not connected: {why[:160]}.")
+        try:
+            connect_links.ensure_active(link_row["id"])
+            if not accounts.app_open(platform) and not _link_admin(request, link_row):
+                raise ValueError(f"{name} is kept to testers only right now. Only an admin can use this connect link for it.")
+            _throttle("connect-link:" + str(link_row.get("id") or ""), 60, 600)
+            with ctx.as_user(link_row["user"]):
+                if platform == "youtube":
+                    pending = accounts.youtube_prepare_grant(code, link_id=link_row["id"])
+                    return _link_redirect(link_path, review=pending["pending_id"])
+                before = {a["id"] for a in accounts.list_accounts()}
+                acc = accounts.finish_code(platform, code)
+                safe_acc = accounts._safe_account(acc)
+                reconnected = safe_acc["id"] in before
+            connect_links.record_accounts(link_row["id"], [safe_acc])
+        except HTTPException:
+            raise
+        except Exception as e:  # noqa: BLE001
+            raw = str(e)
+            if "has not been used in project" in raw or "SERVICE_DISABLED" in raw or "accessNotConfigured" in raw:
+                print(f"{name} connect refused, its API is off for this app: {raw[:300]}", flush=True)
+                return _link_redirect(link_path, error=f"{name} posting isn't switched on for this server's {name} app yet. Whoever runs Cut it by Ai With Atif needs to turn its API on in the platform's developer console.")
+            return _link_redirect(link_path, error=f"{name} was not connected: {accounts._redact(safe.friendly(e, 360))}")
+        return _link_redirect(link_path, connected=platform)
     if error or not code:
         why = "you cancelled" if error in ("access_denied",) or error_reason == "user_denied" else (error_description or error or "no sign-in code came back")
         return _back(connect_error=f"{name} was not connected: {why[:160]}.")

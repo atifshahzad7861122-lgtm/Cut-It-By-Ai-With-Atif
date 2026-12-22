@@ -388,6 +388,16 @@ def app_open(platform: str) -> bool:
     return bool((_apps_saved().get(APP_FOR[platform]) or {}).get("open", True))
 
 
+def user_is_admin(uid: str) -> bool:
+    """Is this user an admin? Read from the user table, never from the request."""
+    try:
+        from . import auth
+        row = auth.get_user(str(uid or ""))
+    except Exception:  # noqa: BLE001 - a missing user is not an admin
+        return False
+    return bool(row and row.is_admin and not row.disabled)
+
+
 def can_connect(platform: str) -> bool:
     return all(app_keys(APP_FOR[platform]))
 
@@ -453,18 +463,14 @@ def _take_state(state: str, platform: str):
     return bool(got[3]) if len(got) > 3 else False
 
 
-def connect_url(platform: str, profile: bool = False, login_hint: str = "") -> str:
-    """Where the Connect button sends the browser: the platform's own sign-in page.
-
-    `profile=True` is only for the separate owner-requested YouTube reauthorization that asks for profile-edit
-    permission. The normal Connect button never asks for it.
-    """
+def authorization_url(platform: str, state: str, profile: bool = False, login_hint: str = "") -> str:
+    """Build the platform sign-in address for an already made OAuth state (owner or bulk connect link)."""
     if platform not in APP_FOR:
         raise ValueError("Unknown platform.")
     if not can_connect(platform):
         raise ValueError(f"Connecting {PLATFORM_NAMES[platform]} isn't set up on this server yet.")
     cid, _ = app_keys(APP_FOR[platform])
-    state, redirect = _new_state(platform, profile), redirect_for(platform)
+    redirect = redirect_for(platform)
     if platform == "youtube":
         scopes = YT_SCOPES + (" " + YT_PROFILE_SCOPE if profile else "")
         params = {"client_id": cid, "redirect_uri": redirect, "response_type": "code", "scope": scopes,
@@ -483,15 +489,34 @@ def connect_url(platform: str, profile: bool = False, login_hint: str = "") -> s
         return "https://www.instagram.com/oauth/authorize?" + urlencode({
             "client_id": cid, "redirect_uri": redirect, "response_type": "code", "scope": IG_SCOPES, "state": state})
     return "https://www.tiktok.com/v2/auth/authorize/?" + urlencode({
-        "client_key": cid, "redirect_uri": redirect, "response_type": "code", "scope": TT_SCOPES, "state": state})
+        "client_key": cid, "redirect_uri": redirect, "response_type": "code", "scope": TT_SCOPES, "state": state,
+        "disable_auto_auth": "1"})
 
 
-def connect_finish(platform: str, code: str, state: str) -> dict:
-    _take_state(state, platform)
+def connect_url(platform: str, profile: bool = False, login_hint: str = "") -> str:
+    """Where the Connect button sends the browser: the platform's own sign-in page.
+
+    `profile=True` is only for the separate owner-requested YouTube reauthorization that asks for profile-edit
+    permission. The normal Connect button never asks for it.
+    """
+    if platform not in APP_FOR:
+        raise ValueError("Unknown platform.")
+    if not can_connect(platform):
+        raise ValueError(f"Connecting {PLATFORM_NAMES[platform]} isn't set up on this server yet.")
+    return authorization_url(platform, _new_state(platform, profile), profile=profile, login_hint=login_hint)
+
+
+def finish_code(platform: str, code: str) -> dict:
+    """Exchange a sign-in code without reading the owner-session OAuth state. The caller must check the state."""
     code = (code or "").split("#")[0]           # Instagram adds "#_" to the code
     if not code:
         raise ValueError("The platform did not send a sign-in code. Try again.")
     return {"youtube": _youtube_finish, "instagram": _instagram_finish, "tiktok": _tiktok_finish}[platform](code)
+
+
+def connect_finish(platform: str, code: str, state: str) -> dict:
+    _take_state(state, platform)
+    return finish_code(platform, code)
 
 
 # ------------------------------------------------------------------ pending sign-in confirmation (Google/YouTube)
@@ -515,21 +540,26 @@ def _pending_store(items: list) -> None:
     ctx.bump()
 
 
-def _new_pending(platform: str, grant: dict, candidates: list) -> dict:
+def _new_pending(platform: str, grant: dict, candidates: list, link_id: str = "") -> dict:
     now = time.time()
     pid = secrets.token_urlsafe(18)
     keep = [p for p in _pending_raw() if float(p.get("expires") or 0) > now]
-    keep.append({"id": pid, "user": ctx.uid(), "platform": platform, "created": now, "expires": now + 900,
-                 "grant": _seal_account(grant), "candidates": [dict(c) for c in candidates]})
+    row = {"id": pid, "user": ctx.uid(), "platform": platform, "created": now, "expires": now + 900,
+           "grant": _seal_account(grant), "candidates": [dict(c) for c in candidates]}
+    if link_id:
+        row["link_id"] = str(link_id)
+    keep.append(row)
     _pending_store(keep)
-    return pending_public(pid)
+    return pending_public(pid, link_id=link_id or None)
 
 
-def _pending_row(pid: str) -> dict:
+def _pending_row(pid: str, link_id=None) -> dict:
     now, uid = time.time(), ctx.uid()
     items = _pending_raw()
     row = next((p for p in items if p.get("id") == pid and p.get("user") == uid), None)
     if not row:
+        raise LookupError("No sign-in is waiting for confirmation.")
+    if link_id is not None and str(row.get("link_id") or "") != str(link_id):
         raise LookupError("No sign-in is waiting for confirmation.")
     if float(row.get("expires") or 0) <= now:
         _pending_store([p for p in items if p.get("id") != pid])
@@ -549,20 +579,21 @@ def _pending_public(row: dict) -> dict:
             "message": "Check the account or channel below before saving. Nothing is saved until you confirm."}
 
 
-def pending_public(pid: str) -> dict:
-    return _pending_public(_pending_row(str(pid or "")))
+def pending_public(pid: str, link_id=None) -> dict:
+    return _pending_public(_pending_row(str(pid or ""), link_id=link_id))
 
 
-def pending_cancel(pid: str) -> dict:
+def pending_cancel(pid: str, link_id=None) -> dict:
     pid = str(pid or "")
     items = _pending_raw()
-    keep = [p for p in items if not (p.get("id") == pid and p.get("user") == ctx.uid())]
+    keep = [p for p in items if not (p.get("id") == pid and p.get("user") == ctx.uid()
+                                     and (link_id is None or p.get("link_id") == link_id))]
     _pending_store(keep)
     return {"ok": True, "pending_id": pid, "cancelled": True, "existing_accounts_preserved": True}
 
 
-def pending_confirm(pid: str, account_ids) -> dict:
-    row = _pending_row(str(pid or ""))
+def pending_confirm(pid: str, account_ids, link_id=None) -> dict:
+    row = _pending_row(str(pid or ""), link_id=link_id)
     wanted = [str(x) for x in (account_ids if isinstance(account_ids, (list, tuple)) else [account_ids]) if str(x).strip()]
     if not wanted:
         raise ValueError("Select at least one channel to connect.")
@@ -572,6 +603,13 @@ def pending_confirm(pid: str, account_ids) -> dict:
         if aid not in by_id:
             raise ValueError("That channel was not part of this sign-in. Start Connect again.")
         chosen.append(by_id[aid])
+    if link_id:
+        from . import connect_links
+        existing = {str(x.get("account_id") or "") for x in (connect_links.peek_link(link_id) or {}).get("connected") or []}
+        fresh = {str(c.get("id") or "") for c in chosen if str(c.get("id") or "") not in existing}
+        if len(fresh) > connect_links.remaining(link_id):
+            raise ValueError("This connect link does not have room for that many channels. Ask the owner for a new link.")
+    old_ids = {a.get("id") for a in _all()}
     grant = _open_account(row.get("grant") or {})
     saved = []
     for c in chosen:
@@ -580,6 +618,7 @@ def pending_confirm(pid: str, account_ids) -> dict:
     _pending_store(items)
     return {"ok": True, "pending_id": row["id"], "platform": row.get("platform"),
             "accounts": [_safe_account(a) for a in saved],
+            "reconnected": [a.get("id") for a in saved if a.get("id") in old_ids],
             "connected": [a.get("platform", "") for a in saved]}
 
 
@@ -697,6 +736,7 @@ def _safe_account(acc: dict) -> dict:
             "last_refresh_at_text": _stamp(acc.get("last_refresh_at")),
             "last_error": _redact(acc.get("last_error") or ""),
             "limits": limits, "daily_cap": limits.get("daily_cap"), "min_gap_min": limits.get("min_gap_min"),
+            "paused": bool(acc.get("paused")),
             "campaign_eligibility": {"allowlist": allowed, "all_campaigns": not allowed},
             "brand_kits": kits,
             "last_post_at": last, "last_post_text": last_t,
@@ -758,15 +798,20 @@ def _youtube_save(candidate: dict, grant: dict) -> dict:
     return acc
 
 
-def connect_prepare_youtube(code: str, state: str) -> dict:
-    """Exchange Google's code, list every authorized channel and wait for the owner's explicit confirmation."""
-    profile = _take_state(state, "youtube")
+def youtube_prepare_grant(code: str, profile: bool = False, link_id: str = "") -> dict:
+    """Exchange Google's code, list every authorized channel and wait for explicit confirmation."""
     code = (code or "").split("#")[0]
     if not code:
         raise ValueError("Google did not send a sign-in code. Try again.")
     grant = _youtube_exchange(code, profile=profile)
     candidates = _youtube_channels(grant["access_token"])
-    return _new_pending("youtube", grant, candidates)
+    return _new_pending("youtube", grant, candidates, link_id=link_id)
+
+
+def connect_prepare_youtube(code: str, state: str) -> dict:
+    """Exchange Google's code after checking the owner session's OAuth state."""
+    profile = _take_state(state, "youtube")
+    return youtube_prepare_grant(code, profile=profile)
 
 
 def set_limits(aid: str, daily_cap=None, min_gap_min=None) -> dict:
@@ -814,10 +859,66 @@ def set_campaign_eligibility(aid: str, campaigns) -> dict:
 
 def eligible_for_campaign(aid: str, campaign_key: str) -> bool:
     acc = get(aid)
-    if not acc:
+    if not acc or acc.get("paused"):
         return False
     allow = [str(x) for x in (acc.get("allowed_campaigns") or []) if str(x).strip()]
     return not allow or str(campaign_key or "") in allow
+
+
+def set_paused(aid: str, paused: bool) -> dict:
+    """Pause or resume posting for one account. Other accounts are not changed."""
+    with _lock:
+        items = _all()
+        acc = next((a for a in items if a.get("id") == aid), None)
+        if not acc:
+            raise LookupError(aid)
+        acc["paused"] = bool(paused)
+        _write("accounts.json", items)
+        return _safe_account(acc)
+
+
+def bulk_update(account_ids, action: str, daily_cap=None, min_gap_min=None, campaigns=None, paused=None) -> dict:
+    """Change several accounts in one owner request. Each account keeps its own tokens and settings."""
+    if isinstance(account_ids, str):
+        account_ids = [account_ids]
+    ids = list(dict.fromkeys(str(x) for x in (account_ids or []) if str(x).strip()))
+    if not ids:
+        raise ValueError("Pick at least one account.")
+    action = str(action or "").strip().lower()
+    if action not in ("limits", "eligibility", "pause", "resume", "disconnect"):
+        raise ValueError("Unknown bulk action.")
+    updated, missing = [], []
+    if action == "limits":
+        for aid in ids:
+            try:
+                updated.append(set_limits(aid, daily_cap=daily_cap, min_gap_min=min_gap_min))
+            except LookupError:
+                missing.append(aid)
+    elif action == "eligibility":
+        for aid in ids:
+            try:
+                updated.append(set_campaign_eligibility(aid, campaigns if campaigns is not None else []))
+            except LookupError:
+                missing.append(aid)
+    elif action in ("pause", "resume"):
+        want = action == "pause" if paused is None else bool(paused)
+        for aid in ids:
+            try:
+                updated.append(set_paused(aid, want))
+            except LookupError:
+                missing.append(aid)
+    else:
+        for aid in ids:
+            try:
+                r = disconnect(aid, revoke=False)
+                if r.get("disconnected"):
+                    updated.append({"id": aid, "disconnected": True})
+                else:
+                    missing.append(aid)
+            except LookupError:
+                missing.append(aid)
+    return {"ok": True, "action": action, "updated": updated, "updated_count": len(updated),
+            "missing": missing, "skipped": missing}
 
 
 def link_brand_kit(account_id: str, kit_id: str, campaign_key: str = "", status: str = "") -> None:
@@ -977,7 +1078,7 @@ def _put(acc):
         old = next((a for a in _all() if a["id"] == acc.get("id")), None)
         if old:
             # Reconnecting the same identity refreshes tokens and metadata but keeps owner settings and links.
-            for k in ("limits", "allowed_campaigns", "brand_kits", "added"):
+            for k in ("limits", "allowed_campaigns", "brand_kits", "added", "paused"):
                 if k in old and k not in acc:
                     acc[k] = old[k]
             if old.get("detail") and not acc.get("detail"):
@@ -1141,6 +1242,55 @@ def youtube_metrics(acc, ids: list) -> dict:
                     except (TypeError, ValueError):
                         pass
             out[it["id"]] = row
+    return out
+
+
+def youtube_analytics_metrics(acc, ids: list) -> dict:
+    """Watch time and retention from the official YouTube Analytics API, only when the account granted its scope.
+    The YouTube Data API does not provide these numbers, so without that permission they stay unavailable."""
+    ids = [str(x) for x in ids if x]
+    if not ids or "https://www.googleapis.com/auth/yt-analytics.readonly" not in granted_scopes(acc):
+        return {}
+    today = time.strftime("%Y-%m-%d", time.gmtime())
+    out = {}
+    try:
+        r = httpx.get("https://youtubeanalytics.googleapis.com/v2/reports", params={
+            "ids": "channel==MINE", "startDate": "2000-01-01", "endDate": today,
+            "metrics": "estimatedMinutesWatched,averageViewDuration,averageViewPercentage",
+            "dimensions": "video", "filters": "video==" + ",".join(ids[:50])},
+            headers={"Authorization": f"Bearer {_yt_token(acc)}"}, timeout=30)
+        if r.status_code != 200:
+            return {}
+        data = r.json()
+        cols = [str(c.get("name") or "") for c in (data.get("columnHeaders") or []) if isinstance(c, dict)]
+        for row in data.get("rows") or []:
+            if not isinstance(row, list) or not row:
+                continue
+            rec = dict(zip(cols, row))
+            vid = str(rec.get("video") or row[0] if "video" in cols else row[0])
+            minutes = rec.get("estimatedMinutesWatched")
+            avg = rec.get("averageViewDuration")
+            pct = rec.get("averageViewPercentage")
+            item = {}
+            try:
+                if minutes is not None:
+                    item["watch_time_seconds"] = round(float(minutes) * 60, 2)
+            except (TypeError, ValueError):
+                pass
+            try:
+                if avg is not None:
+                    item["average_view_duration_seconds"] = round(float(avg), 2)
+            except (TypeError, ValueError):
+                pass
+            try:
+                if pct is not None:
+                    item["retention_percent"] = round(float(pct), 2)
+            except (TypeError, ValueError):
+                pass
+            if item and vid:
+                out[vid] = item
+    except Exception:  # noqa: BLE001 - optional analytics never hide views, likes or comments
+        return {}
     return out
 
 
