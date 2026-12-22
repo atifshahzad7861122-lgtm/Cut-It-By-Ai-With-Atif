@@ -25,7 +25,7 @@ from pathlib import Path
 
 import sqlalchemy as sa
 
-from . import accounts, approvals, campaign_intel, campaign_rules, config, ctx, db, drive, jobs, learning, opslog, posting, production, safety, xlsx
+from . import accounts, approvals, brand_kits, campaign_intel, campaign_rules, config, ctx, db, drive, jobs, learning, opslog, posting, production, safety, xlsx
 
 MODES = ("dry_run", "approval_required", "bounded_auto")
 STAGES = ("discover", "normalize", "rules_check", "score_select", "source_check", "clip", "qc",
@@ -393,6 +393,10 @@ def _account_match(key: str, settings: dict, accounts_list: list, rules: dict) -
     for a in accounts_list:
         if allowed and a.get("id") not in allowed:
             continue
+        elig = a.get("campaign_eligibility") or {}
+        camp_allow = elig.get("allowlist") if isinstance(elig, dict) else []
+        if camp_allow and key not in camp_allow:
+            continue
         plat = str(a.get("platform") or "").lower()
         if plats and plat not in plats:
             continue
@@ -523,8 +527,10 @@ def account_states(user=None, now=None) -> list:
     for a in accs:
         aid, plat = a["id"], str(a.get("platform") or "").lower()
         raw = raw_by_id.get(aid, {})
-        expired = bool(raw.get("needs_reauth") or raw.get("expired") or str(raw.get("status") or "").lower() in
-                       ("expired", "connection_expired", "reauth"))
+        status_now = str(a.get("connection_status") or raw.get("connection_status") or "").lower()
+        expired = status_now in ("expired", "connection_expired", "needs_reconnect", "reauth") or bool(
+            raw.get("needs_reconnect") or raw.get("needs_reauth") or raw.get("expired") or
+            str(raw.get("status") or "").lower() in ("expired", "connection_expired", "reauth"))
         conn_status = "connection_expired" if expired else "connected"
         mine = [p for p in posts if p.get("account") == aid]
         posted = [p for p in mine if p.get("status") == "posted"]
@@ -540,6 +546,19 @@ def account_states(user=None, now=None) -> list:
         else:
             cadence = "steady"
         out.append({"id": aid, "platform": plat, "platform_label": a.get("label") or plat, "name": a.get("name") or "",
+                    "provider": a.get("provider") or accounts.PROVIDER_NAMES.get(plat, plat),
+                    "provider_account_id": a.get("provider_account_id") or accounts._provider_account_id(raw),
+                    "display_name": a.get("display_name") or a.get("name") or "", "handle": a.get("handle") or "",
+                    "scopes": list(a.get("scopes") or []),
+                    "scopes_summary": a.get("scopes_summary") or ", ".join(a.get("scopes") or []),
+                    "token_status": a.get("token_status") or "", "token_expires_at": a.get("expires_at") or 0,
+                    "token_expires_at_text": a.get("expires_at_text") or "",
+                    "last_validated": a.get("last_validated") or 0,
+                    "last_validated_text": a.get("last_validated_text") or "",
+                    "limits": a.get("limits") or {"daily_cap": None, "min_gap_min": None},
+                    "daily_cap": a.get("daily_cap"), "min_gap_min": a.get("min_gap_min"),
+                    "campaign_eligibility": a.get("campaign_eligibility") or {"allowlist": [], "all_campaigns": True},
+                    "brand_kits": list(a.get("brand_kits") or []),
                     "owner_created": True, "created_by_peakcut": False, "account_creation_supported": False,
                     "connection_status": conn_status, "connected": conn_status == "connected",
                     "status": conn_status, "last_post": last_post, "last_post_text": _iso(last_post) if last_post else "",
@@ -589,6 +608,10 @@ def check_publish_readiness(campaign_key: str, account_id: str, job_id: str, cli
         if acc["connection_status"] != "connected":
             reasons.append("Account connection is " + acc["connection_status"] + ".")
         checks["account_status"] = acc["connection_status"]
+        camp_allow = (acc.get("campaign_eligibility") or {}).get("allowlist") or []
+        checks["account_campaign_eligible"] = (not camp_allow) or (campaign_key in camp_allow)
+        if camp_allow and campaign_key not in camp_allow:
+            reasons.append("This account is not eligible for this campaign (owner campaign eligibility list).")
     else:
         reasons.append("Account is not connected or does not exist.")
         checks["account_status"] = "disconnected"
@@ -615,20 +638,43 @@ def check_publish_readiness(campaign_key: str, account_id: str, job_id: str, cli
     with ctx.as_user(uid):
         posts = posting.queue(limit=500)
         day_limit = int(accounts.settings().get("day_limit") or 3)
+        try:
+            _job = jobs.get(job_id) if job_id else None
+            _clip = next((c for c in ((_job or {}).get("clips") or []) if str(c.get("id")) == str(clip_id)), None)
+        except Exception:  # noqa: BLE001
+            _job, _clip = None, None
     day0 = datetime.datetime.fromtimestamp(now).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
     todays = [p for p in posts if p.get("account") == account_id and float(p.get("posted_at") or p.get("due_at") or 0) >= day0
               and float(p.get("posted_at") or p.get("due_at") or 0) < day0 + 86400
               and p.get("status") in ("scheduled", "posting", "posted")]
     cap = min(int(settings.get("max_posts_per_day") or 1), day_limit)
+    acc_lim = (acc or {}).get("limits") or {}
+    if acc_lim.get("daily_cap") is not None:
+        cap = min(cap, int(acc_lim["daily_cap"]))
+    checks["account_daily_cap"] = acc_lim.get("daily_cap")
+    checks["account_min_gap_min"] = acc_lim.get("min_gap_min")
     checks["daily_posts"] = len(todays)
     checks["daily_cap"] = cap
     if len(todays) >= cap:
         reasons.append(f"Daily post cap reached ({len(todays)} of {cap}).")
+    if acc_lim.get("min_gap_min"):
+        last_posted = max([float(p.get("posted_at") or 0) for p in posts
+                           if p.get("account") == account_id and p.get("status") in ("posted", "posting")] or [0.0])
+        checks["last_account_post_at"] = last_posted
+        if last_posted and now - last_posted < int(acc_lim["min_gap_min"]) * 60:
+            reasons.append(f"Minimum gap for this account ({acc_lim['min_gap_min']} minutes) has not passed since the last post.")
     dup = [p for p in posts if p.get("job") == job_id and p.get("clip") == clip_id and p.get("account") == account_id
            and p.get("status") in ("scheduled", "posting", "posted")]
     checks["duplicate"] = bool(dup)
     if dup:
         reasons.append("This clip is already queued or posted on this account.")
+    other = [p for p in posts if p.get("job") == job_id and p.get("clip") == clip_id and p.get("account") != account_id
+             and p.get("status") in ("posting", "posted")]
+    checks["cross_account_duplicate"] = bool(other)
+    if other and not posting._cross_post_allowed(_job or {}, _clip or {}, campaign_key):
+        probe = {"job": job_id, "clip": clip_id, "account": account_id, "user": uid}
+        if not posting._approval_covers_cross(probe, other[0]):
+            reasons.append("This clip is already posted on another account, and the campaign does not allow cross-posting.")
     check_fn = approval_check or approvals.can_publish
     try:
         approved, why = check_fn(job_id, clip_id, user=uid, account=account_id)
@@ -1127,6 +1173,11 @@ def _sheets(uid: str, date: str, base: dict, now: float) -> list:
         posts = posting.queue(limit=500)
         acc_sum = account_summary(uid, now)
         hist = learning_history(uid, limit=100)
+        raw_drive_rows = drive._rows(uid)
+        try:
+            kit_list = brand_kits.list_kits()
+        except Exception:  # noqa: BLE001 - a brand-kit read problem never breaks the report
+            kit_list = []
     # campaigns
     camp_rows = []
     today = _today(now, get_settings(uid).get("timezone", "local"))
@@ -1155,7 +1206,7 @@ def _sheets(uid: str, date: str, base: dict, now: float) -> list:
     blocked = sum(1 for c in camp_rows if c[13] == "blocked")
     needing = sum(1 for c in camp_rows if c[13] == "needs_owner_input")
     # clips/videos
-    media = {m["key"]: m for m in drive._rows(uid)}
+    media = {m["key"]: m for m in raw_drive_rows}
     clip_rows, clips_today, clips_qc = [], 0, 0
     approval_counts = {"pending": 0, "approved": 0, "rejected": 0}
     try:
@@ -1191,16 +1242,59 @@ def _sheets(uid: str, date: str, base: dict, now: float) -> list:
             rs = rule_state(j.get("campaign") or "")
             link = drive.verified_link(uid, key) if m.get("sync_status") == "verified" and m.get("permission_verified") else ""
             post_st = ", ".join(sorted({p.get("status", "") for p in posts_by_clip.get((j["id"], k["id"]), [])})) or "not queued"
+            bk = k.get("brand_kit") if isinstance(k.get("brand_kit"), dict) else {}
             clip_rows.append([j.get("campaign") or "", j.get("creator") or j.get("uploader") or "", j.get("title") or "",
                               j["id"], k["id"], f"{k.get('start', 0):g}-{k.get('end', 0):g}s", k.get("file", ""),
-                              k.get("status", ""), qc, rs.get("version", 0), link, post_st])
-    # social accounts
+                              k.get("status", ""), qc, rs.get("version", 0), bk.get("version", ""), bk.get("hash", ""),
+                              link, post_st])
+    # accounts: full owner-facing registry metadata, never tokens
     acct_rows = []
     for a in acc_sum["accounts"]:
-        acct_rows.append([a["platform_label"], a["name"] or a["id"], "owner_created" if a["owner_created"] else "unknown",
-                          a["connection_status"], a["onboarding_cadence_status"],
-                          str(get_settings(uid).get("onboarding_cadence", {}).get("posts_per_day", "")),
+        elig = a.get("campaign_eligibility") or {}
+        allow = elig.get("allowlist") or []
+        kits_for_acc = a.get("brand_kits") or []
+        bk_status = ", ".join(f"{x.get('id', '')}:{x.get('status', '')}" for x in kits_for_acc[:5]) or "none"
+        acct_rows.append([a.get("provider", ""), a["platform_label"], a.get("handle") or a.get("name") or a["id"],
+                          a.get("name") or a["id"], a.get("provider_account_id", ""), a["id"],
+                          a.get("oauth_status") or a["connection_status"], a["connection_status"],
+                          a.get("scopes_summary", ""), a.get("token_status", ""), a.get("token_expires_at_text", ""),
+                          a.get("last_validated_text", ""), a.get("daily_cap"), a.get("min_gap_min"),
+                          ", ".join(str(x) for x in allow) if allow else "all campaigns", bk_status,
                           a["last_post_text"], a["next_post_text"], a["blocker"] or ""])
+    # brand kits: account + campaign + version/hash + approval + manual fields + clipper handoff + Drive assets
+    bk_drive = {}
+    for m in raw_drive_rows:
+        key = str(m.get("key") or "")
+        if key.startswith("brandasset:"):
+            parts = key.split(":", 2)
+            if len(parts) == 3:
+                link = drive.verified_link(uid, key) if m.get("sync_status") == "verified" and m.get("permission_verified") else ""
+                bk_drive.setdefault(parts[1], []).append((parts[2], m.get("file_id", ""), m.get("sync_status", ""),
+                                                           m.get("checksum", ""), link))
+    kit_rows = []
+    for k in kit_list:
+        camp = k.get("campaign") or {}
+        acc_info = k.get("account") or {}
+        checklist = k.get("manual_checklist") or []
+        supported = [str(x.get("field") or "") for x in checklist
+                     if x.get("status") == "supported" and x.get("peakcut_status") == "supported"]
+        manual = [str(x.get("field") or "") for x in checklist
+                  if not (x.get("status") == "supported" and x.get("peakcut_status") == "supported")]
+        cs = k.get("clip_settings") or {}
+        handoff = ("ready" if cs.get("template") and k.get("status") in ("ready_to_apply", "manual_setup_required")
+                   else ("approved, apply to clipper" if k.get("status") == "approved" else "pending approval"))
+        files = bk_drive.get(str(k.get("id") or ""), [])
+        links = [x[4] for x in files if x[4]]
+        appr = k.get("approval") or {}
+        kit_rows.append([k.get("id", ""), acc_info.get("id", ""), acc_info.get("name", ""), k.get("platform", ""),
+                         camp.get("key", ""), camp.get("rules_version", 0), camp.get("rules_hash", ""),
+                         k.get("version", 0), k.get("kit_hash", ""), k.get("status", ""),
+                         appr.get("approved_at_text") or appr.get("approved_at") or "",
+                         "yes" if k.get("stale") else "no", ", ".join(supported) or "none", ", ".join(manual),
+                         handoff, str((k.get("template") or {}).get("id") or cs.get("template") or ""),
+                         ", ".join(links),
+                         "; ".join(f"{x[0]} file={x[1]} status={x[2]} sha256={x[3]}" for x in files),
+                         k.get("stale_reason") or ""])
     # posts and metrics
     post_rows = []
     for p in posts:
@@ -1273,11 +1367,17 @@ def _sheets(uid: str, date: str, base: dict, now: float) -> list:
                         "Fetch timestamp", "Score", "Score explanation", "Rule completeness", "Rights status",
                         "Platforms", "Deadline", "Selected status", "Blocker", "Source", "Budget remaining ratio"]]
          + camp_rows),
-        ("Clips and Videos", [["Campaign", "Creator/Source", "Source video", "Video ID", "Clip ID", "Timecodes",
-                               "File", "Status", "QC", "Rules version", "Drive link", "Post status"]] + clip_rows),
-        ("Social Accounts", [["Platform", "Display label/handle", "Owner-created status", "OAuth connection status",
-                              "Onboarding cadence status", "Permitted cadence (posts/day)", "Last post",
-                              "Next scheduled post", "Blocker"]] + acct_rows),
+        ("Videos and Clips", [["Campaign", "Creator/Source", "Source video", "Video ID", "Clip ID", "Timecodes",
+                               "File", "Status", "QC", "Rules version", "Brand kit version", "Brand kit hash",
+                               "Drive link", "Post status"]] + clip_rows),
+        ("Accounts", [["Provider", "Platform", "Display label/handle", "Name", "Provider account ID", "Account ID",
+                       "OAuth status", "Connection status", "Scopes summary", "Token status", "Token expiry",
+                       "Last validation", "Daily cap", "Minimum gap (min)", "Campaign eligibility",
+                       "Brand-kit status", "Last post", "Next post", "Blocker"]] + acct_rows),
+        ("Brand Kits", [["Kit ID", "Account ID", "Account", "Platform", "Campaign", "Campaign rules version",
+                         "Campaign rules hash", "Kit version", "Kit hash", "Approval status", "Approval timestamp",
+                         "Stale", "Profile fields supported", "Profile fields manual", "Clipper handoff status",
+                         "Clipper template", "Drive asset links", "Drive asset files", "Stale reason"]] + kit_rows),
         ("Posts and Metrics", [["Post ID", "URL", "Platform", "Account", "Campaign", "Clip", "Scheduled time",
                                 "Published time", "Status", "Error", "Views/metrics", "Metrics source",
                                 "Metrics timestamp", "Payout status", "Unknown outcome"]] + post_rows),
@@ -1300,9 +1400,8 @@ def extend_sheets(uid: str, date: str, report: dict, sheets: list, now: float = 
     for extra_name, extra_rows in _sheets(uid, date, report, now):
         low = str(extra_name).lower()
         if low in names:
-            # Replace the older Campaigns sheet with the required richer one; other old sheets stay.
-            if low == "campaigns":
-                out = [(n, extra_rows) if str(n).lower() == low else (n, rows) for n, rows in out]
+            # Replace the older Campaigns and Accounts sheets with the required richer ones; other old sheets stay.
+            out = [(n, extra_rows) if str(n).lower() == low else (n, rows) for n, rows in out]
             continue
         out.append((extra_name, extra_rows))
     return out

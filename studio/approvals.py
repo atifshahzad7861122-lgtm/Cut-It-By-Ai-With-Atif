@@ -83,6 +83,33 @@ def _rules_problem(row, job: dict) -> str:
     return ""
 
 
+def _brand_kit_problem(job: dict, clip: dict) -> str:
+    """Why the brand kit used by this clip is stale, rejected or changed, or '' when it still matches."""
+    bk = (clip or {}).get("brand_kit") or {}
+    if not isinstance(bk, dict) or not bk.get("id"):
+        return ""
+    try:
+        from . import brand_kits
+        uid = (job or {}).get("user") or ctx.uid()
+        with ctx.as_user(uid):
+            kit = brand_kits.get(str(bk.get("id")))
+    except Exception:  # noqa: BLE001 - a missing kit never passes as approved
+        return "The brand kit used for this clip is no longer available, so the clip needs a new review."
+    if kit.get("status") not in ("approved", "ready_to_apply", "manual_setup_required"):
+        return "The brand kit used for this clip is no longer approved, so the clip needs a new approval."
+    if str(kit.get("kit_hash") or "") != str(bk.get("hash") or ""):
+        return "The brand kit changed after this clip was approved, so it needs a new approval."
+    camp = kit.get("campaign") or {}
+    if int(camp.get("rules_version") or 0) != int(bk.get("rules_version") or 0) or \
+            str(camp.get("rules_hash") or "") != str(bk.get("rules_hash") or ""):
+        return "The campaign rules for this brand kit changed, so the clip needs a new approval."
+    try:
+        brand_kits._check_rules_current(kit, (job or {}).get("user") or ctx.uid())
+    except ValueError as e:
+        return str(e)
+    return ""
+
+
 def _clip(job_id: str, clip_id: str):
     job = jobs.get(job_id)
     if not job:
@@ -121,16 +148,17 @@ def _row(row, now: float = None) -> dict:
     """One request as a person or an agent reads it, with whether the clip still matches what was approved."""
     now = time.time() if now is None else now
     state = _state(row, now)
-    snapshot_ok, artifact_problem, rules_problem = False, "", ""
+    snapshot_ok, artifact_problem, rules_problem, kit_problem = False, "", "", ""
     try:
         job, clip = _clip(row["job_id"], row["clip_id"])
         snapshot_ok = _hash(_snapshot(job, clip)) == row["text_hash"]
         if state == "approved":
             artifact_problem = _artifact_problem(row, job, clip)
             rules_problem = _rules_problem(row, job)
+            kit_problem = _brand_kit_problem(job, clip)
     except LookupError:
         snapshot_ok = False
-    still = snapshot_ok and not artifact_problem and not rules_problem
+    still = snapshot_ok and not artifact_problem and not rules_problem and not kit_problem
     expires_at = row.get("expires_at")
     if expires_at is None and state == "waiting":
         expires_at = row["created_at"] + KEEP_DAYS * 86400
@@ -142,6 +170,7 @@ def _row(row, now: float = None) -> dict:
             "artifact_matches": not artifact_problem, "artifact_reason": artifact_problem,
             "rules_version": int(row.get("rules_version") or 0), "rules_hash": row.get("rules_hash") or "",
             "rules_matches": not rules_problem, "rules_reason": rules_problem,
+            "brand_kit_matches": not kit_problem, "brand_kit_reason": kit_problem,
             "can_publish": state == "approved" and still,
             "auto": str(row["asked_by"] or "").startswith(AUTO),
             "artifact_id": row.get("artifact_id") or "",
@@ -232,6 +261,9 @@ def decide(aid: str, approve: bool, note: str = "", now: float = None) -> dict:
             rp = _rules_problem(row, job)
             if rp:
                 raise ValueError(rp)
+            kp = _brand_kit_problem(job, clip)
+            if kp:
+                raise ValueError(kp)
             problems = campaign_rules.check_clip(job, clip, campaign_key=job.get("campaign"))
             if problems:
                 raise ValueError("This clip does not meet the campaign rules: " + problems[0])
@@ -284,6 +316,9 @@ def auto_approve(job_id: str, clip_id: str, accounts: str = "", note: str = "", 
     problems = campaign_rules.check_clip(job, clip, campaign_key=job.get("campaign"))
     if problems:
         raise ValueError("This clip does not meet the campaign rules: " + problems[0])
+    kp = _brand_kit_problem(job, clip)
+    if kp:
+        raise ValueError(kp)
     rules_ver, rules_hash = _rules_binding(job)
     expired_old = []
     with db.engine.begin() as c:
@@ -387,6 +422,8 @@ def can_publish(job_id: str, clip_id: str, user: str = None, account: str = None
         return False, a["artifact_reason"]
     if a.get("rules_reason"):
         return False, a["rules_reason"]
+    if a.get("brand_kit_reason"):
+        return False, a["brand_kit_reason"]
     if not a["still_matches"]:
         return False, "The clip changed after it was approved, so it needs a new approval."
     job = jobs.get(job_id)

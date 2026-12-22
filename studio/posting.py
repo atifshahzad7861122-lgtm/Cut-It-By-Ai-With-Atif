@@ -257,8 +257,25 @@ def _mirror(p):
         jobs.save(job)
 
 
+def _effective_limits(account_id, gap_min, cap) -> tuple:
+    """Combine the caller's spacing with the owner's limits for this exact account (the stricter wins)."""
+    try:
+        acc = accounts.get(account_id)
+    except Exception:  # noqa: BLE001
+        acc = None
+    lim = accounts.account_limits(acc) if acc else {"daily_cap": None, "min_gap_min": None}
+    gap = int(gap_min or 0)
+    daily = int(cap) if cap is not None else None
+    if lim.get("min_gap_min") is not None:
+        gap = max(gap, int(lim["min_gap_min"]))
+    if lim.get("daily_cap") is not None:
+        daily = int(lim["daily_cap"]) if daily is None else min(daily, int(lim["daily_cap"]))
+    return gap, (daily if daily is not None else 10 ** 6)
+
+
 def _next_slot(account_id, gap_min, cap):
     """Earliest time that respects the gap between posts and the daily cap for this account."""
+    gap_min, cap = _effective_limits(account_id, gap_min, cap)
     mine = [p for p in _mine() if p["account"] == account_id and p["status"] in OPEN + ("posted",)]
     # no gap: as soon as it's made, whatever else is queued; with a gap: that long after the account's last post
     t = time.time() if not gap_min else max(time.time(), max((p.get("posted_at") or p["due_at"] for p in mine), default=0) + gap_min * 60)
@@ -268,6 +285,64 @@ def _next_slot(account_id, gap_min, cap):
         lt = time.localtime(t + 86400)
         t = time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, 9, 0, 0, 0, 0, -1))  # 9:00 next day
     return t
+
+
+def _cross_post_allowed(job: dict, clip: dict, campaign_key: str = "") -> bool:
+    """Only an explicit owner/campaign allowance permits the same clip on more than one account."""
+    for src in (job or {}, (job or {}).get("options") or {}, clip or {}):
+        if isinstance(src, dict) and src.get("allow_cross_post") is True:
+            return True
+    key = str(campaign_key or (job or {}).get("campaign") or "")
+    if key:
+        try:
+            from . import campaign_rules
+            rules = (campaign_rules.current(key) or {}).get("rules") or {}
+            fields = rules.get("fields") if isinstance(rules, dict) else None
+            val = ((fields or {}).get("cross_post") or {}).get("value") if isinstance(fields, dict) else None
+            if val is True or str(val or "").strip().lower() in ("true", "yes", "allowed"):
+                return True
+        except Exception:  # noqa: BLE001 - missing rules never allow an extra post
+            pass
+    return False
+
+
+def _other_account_posted(post: dict, user: str = None) -> dict:
+    return next((o for o in _posts if o is not post and o.get("job") == post.get("job")
+                 and o.get("clip") == post.get("clip") and o.get("account") != post.get("account")
+                 and o.get("user") == post.get("user") and o.get("status") in ("posted", "posting")), {})
+
+
+def _approval_covers_cross(post: dict, other: dict) -> bool:
+    """An approval that explicitly names both accounts permits the same clip on both."""
+    if not other or not post.get("account") or not other.get("account"):
+        return False
+    try:
+        from . import approvals
+        st = approvals.state(post.get("job"), post.get("clip"), user=post.get("user"), account=post.get("account")) or {}
+        accts = st.get("accounts") or []
+        return st.get("state") == "approved" and bool(accts) and post["account"] in accts and other["account"] in accts
+    except Exception:  # noqa: BLE001 - an approval check that fails never permits another post
+        return False
+
+
+def _account_cap_block(post: dict, acc: dict) -> str:
+    """Per-account daily cap and minimum gap re-checked just before an upload."""
+    lim = accounts.account_limits(acc)
+    cap, gap = lim.get("daily_cap"), lim.get("min_gap_min")
+    if cap is None and gap is None:
+        return ""
+    mine = [p for p in _mine() if p.get("id") != post.get("id") and p.get("account") == post.get("account")
+            and p.get("status") in OPEN + ("posted", "posting")]
+    if cap is not None:
+        today = sum(1 for p in mine if _day(p.get("posted_at") or p.get("due_at")) == _day(time.time())
+                    and p.get("status") in OPEN + ("posted", "posting"))
+        if today >= int(cap):
+            return f"daily cap reached for this account ({today} of {cap})."
+    if gap:
+        last = max((float(p.get("posted_at") or 0) for p in mine if p.get("status") in ("posted", "posting")), default=0.0)
+        if last and time.time() - last < int(gap) * 60:
+            return f"minimum gap for this account is {gap} minutes; the last post was too recent."
+    return ""
 
 
 MAX_AHEAD = 366 * 86400      # a post can be planned up to a year ahead
@@ -307,16 +382,25 @@ def enqueue(job, clip, account_ids, now=False, at=None, day=None, gap_min=None, 
                 if used + n > dcap:
                     name = {"youtube": "YouTube", "instagram": "Instagram", "tiktok": "TikTok"}.get(plat, plat)
                     raise ValueError(f"{name} already has {used} of {dcap} posts on this day. Pick another day for {name}.")
+        campaign_key = job.get("campaign") or c.get("campaign_use") or ""
         for aid in account_ids:
             acc = accounts.get(aid)
-            if not acc:
-                continue
+            if not acc or accounts._connection_status(acc) != "connected":
+                continue  # no account is used unless it is explicitly connected
+            if campaign_key and not accounts.eligible_for_campaign(aid, campaign_key):
+                continue  # not eligible for this campaign
             if any(p["job"] == job["id"] and p["clip"] == clip["id"] and p["account"] == aid
                    and p["status"] in OPEN + ("posted",) for p in _mine()):
                 continue  # never post the same clip to the same account twice
+            if not _cross_post_allowed(job, clip, campaign_key):
+                other = next((p for p in _mine() if p["job"] == job["id"] and p["clip"] == clip["id"]
+                              and p["account"] != aid and p["status"] in ("posted", "posting")), None)
+                probe = {"job": job["id"], "clip": clip["id"], "account": aid, "user": ctx.uid()}
+                if other and not _approval_covers_cross(probe, other):
+                    continue  # duplicate on another account is blocked unless the campaign/approval allows it
             due = time.time() if now else at if at is not None else _next_slot(aid, gap_min, cap)
             p = {"id": secrets.token_hex(8), "user": ctx.uid(), "job": job["id"], "clip": clip["id"], "creator": job["creator"],
-                 "campaign": job.get("campaign") or c.get("campaign_use") or "",
+                 "campaign": campaign_key,
                  "account": aid, "account_name": acc["name"], "platform": acc["platform"], "status": "scheduled",
                  "due_at": due, "created": time.time(), "title": clip.get("title") or clip.get("hook") or "Clip",
                  "score": clip.get("score", 0), "tries": 0, "url": "", "remote_id": "", "error": None, "views": None,
@@ -459,6 +543,40 @@ def _post(p):
         _save()
         return
     acc = accounts.get(p["account"])
+    if not acc:
+        p.update(status="failed", error="That account was disconnected.", error_code="NON_RETRYABLE_ERROR")
+        _save()
+        _mirror(p)
+        return
+    if accounts._connection_status(acc) != "connected":
+        p.update(status="scheduled", due_at=time.time() + APPROVAL_WAIT, error_code="APPROVAL_REQUIRED",
+                 error="Not posted: this account connection needs reconnecting before it can post.")
+        _save()
+        _mirror(p)
+        return
+    campaign_key = p.get("campaign") or (job or {}).get("campaign") or ""
+    if campaign_key and not accounts.eligible_for_campaign(p["account"], campaign_key):
+        p.update(status="scheduled", due_at=time.time() + APPROVAL_WAIT, error_code="ACCOUNT_NOT_ELIGIBLE",
+                 error="Not posted: this account is not eligible for this campaign. Update its campaign eligibility in Connected apps.")
+        _save()
+        _mirror(p)
+        return
+    if clip and not _cross_post_allowed(job or {}, clip, campaign_key):
+        other = _other_account_posted(p)
+        if other and not _approval_covers_cross(p, other):
+            who = other.get("account_name") or other.get("account") or "another account"
+            p.update(status="failed", error_code="DUPLICATE_BLOCKED",
+                     error=f"Duplicate blocked: this clip was already posted to {who}. The campaign terms do not allow the same clip on multiple accounts.")
+            _save()
+            _mirror(p)
+            return
+    limit_why = _account_cap_block(p, acc)
+    if limit_why:
+        p.update(status="scheduled", due_at=time.time() + APPROVAL_WAIT, error_code="RATE_LIMITED",
+                 error="Not posted: " + limit_why)
+        _save()
+        _mirror(p)
+        return
     attempt_id = ""
     pkey = ""
     pscope = "publish"
@@ -742,19 +860,65 @@ def check_processing():
 
 
 def _stats_for(recent):
+    """Refresh reported metrics for recent posts. One platform's failure never stops the others."""
+    problems = []
     for aid in {p["account"] for p in recent if p["platform"] == "youtube"}:
         acc = accounts.get(aid)
-        if acc:
-            views = accounts.youtube_views(acc, [p["remote_id"] for p in recent if p["account"] == aid])
-            for p in recent:
-                if p["account"] == aid and p["remote_id"] in views:
-                    p["views"] = views[p["remote_id"]]
+        if not acc:
+            continue
+        mine = [p for p in recent if p["account"] == aid and p.get("remote_id")]
+        ids = [p["remote_id"] for p in mine]
+        try:
+            if hasattr(accounts, "youtube_metrics"):
+                metrics = accounts.youtube_metrics(acc, ids)
+                for p in mine:
+                    row = metrics.get(p["remote_id"])
+                    if row:
+                        if row.get("views") is not None:
+                            p["views"] = row["views"]
+                        p["stats"] = dict(row)
+            else:
+                views = accounts.youtube_views(acc, ids)
+                for p in mine:
+                    if p["remote_id"] in views:
+                        p["views"] = views[p["remote_id"]]
+        except Exception as e:  # noqa: BLE001 - keep other platforms and posts
+            problems.append("YouTube: " + (str(e)[:120] or e.__class__.__name__))
     for p in recent:
-        acc = accounts.get(p["account"]) if p["platform"] == "instagram" else None
-        if acc:
-            v = accounts.instagram_views(acc, p["remote_id"])
-            if v is not None:
-                p["views"] = v
+        if p.get("platform") != "instagram" or not p.get("remote_id"):
+            continue
+        acc = accounts.get(p["account"])
+        if not acc:
+            continue
+        try:
+            if hasattr(accounts, "instagram_metrics"):
+                row = accounts.instagram_metrics(acc, p["remote_id"])
+                if row.get("views") is not None:
+                    p["views"] = row["views"]
+                if row:
+                    p["stats"] = dict(row)
+            else:
+                v = accounts.instagram_views(acc, p["remote_id"])
+                if v is not None:
+                    p["views"] = v
+        except Exception as e:  # noqa: BLE001
+            problems.append("Instagram: " + (str(e)[:120] or e.__class__.__name__))
+    for aid in {p["account"] for p in recent if p["platform"] == "tiktok"}:
+        acc = accounts.get(aid)
+        if not acc or not hasattr(accounts, "tiktok_metrics"):
+            continue
+        mine = [p for p in recent if p["account"] == aid and p.get("remote_id")]
+        try:
+            metrics = accounts.tiktok_metrics(acc, [p["remote_id"] for p in mine])
+            for p in mine:
+                row = metrics.get(p["remote_id"])
+                if row:
+                    if row.get("views") is not None:
+                        p["views"] = row["views"]
+                    p["stats"] = dict(row)
+        except Exception as e:  # noqa: BLE001
+            problems.append("TikTok: " + (str(e)[:120] or e.__class__.__name__))
+    return problems
 
 
 def _stats():
@@ -779,7 +943,8 @@ def refresh_views(user: str = None) -> dict:
         checked = len(recent)
         if recent:
             try:
-                _stats_for(recent)
+                problems = _stats_for(recent) or []
+                problem = "; ".join(problems)[:300]
             except Exception as e:  # noqa: BLE001 - one platform's error must not stop the page
                 problem = str(e)[:160] or e.__class__.__name__
             _save()
@@ -970,6 +1135,13 @@ def digest_text() -> str:
         lines.append("No creators set up yet.")
     if o["paused"]:
         lines.append("Posting is paused.")
+    try:
+        from . import operations
+        st = operations.status()
+        lines.append("")
+        lines.append(operations.report_text(st))
+    except Exception:  # noqa: BLE001 - the daily digest must still go out
+        pass
     return "\n".join(lines)
 
 

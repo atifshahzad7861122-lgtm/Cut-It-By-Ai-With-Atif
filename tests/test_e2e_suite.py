@@ -12,6 +12,7 @@ Usage:
 """
 import collections
 import hashlib
+import http.server
 import json
 import os
 import re
@@ -20,6 +21,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import urllib.request
@@ -37,9 +39,42 @@ import sqlalchemy as sa
 from studio import ai, auth, brain, config, creators, ctx, db, jobs, load, media, render, roman, server, storage, usage
 
 
+class _FakeAI(http.server.BaseHTTPRequestHandler):
+    """A local stand-in for an AI service, so no test reaches the network."""
+
+    def do_POST(self):
+        self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        if ":generateContent" in self.path:
+            body = {"candidates": [{"content": {"parts": [{"text": '{"items": []}'}]}}],
+                    "usageMetadata": {"promptTokenCount": 1, "totalTokenCount": 2}}
+        else:
+            body = {"choices": [{"message": {"content": '{"items": []}'}}],
+                    "usage": {"prompt_tokens": 1, "completion_tokens": 1}}
+        raw = json.dumps(body).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def do_GET(self):
+        raw = json.dumps({"data": [{"id": "test-model"}]}).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def log_message(self, *args):
+        pass
+
+
 class E2EGlobalHarness:
     """Manages an isolated test server subprocess, temporary database, and sample test media."""
     server_process = None
+    fake_ai = None
+    fake_ai_thread = None
+    fake_ai_url = None
     data_dir = None
     port = None
     base_url = None
@@ -59,6 +94,7 @@ class E2EGlobalHarness:
     def start(cls):
         if cls.server_process is not None or cls.base_url is not None:
             return
+        load._force = False      # queue-order tests check their own work, not how busy this computer is
 
         external_url = os.environ.get("PEAKCUT_TEST_SERVER")
         if external_url:
@@ -72,9 +108,23 @@ class E2EGlobalHarness:
             cls.base_url = f"http://127.0.0.1:{cls.port}"
             cls.data_dir = Path(tempfile.mkdtemp(prefix="peakcut-e2e-"))
 
+            cls.fake_ai = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _FakeAI)
+            cls.fake_ai_url = f"http://127.0.0.1:{cls.fake_ai.server_address[1]}"
+            cls.fake_ai_thread = threading.Thread(target=cls.fake_ai.serve_forever, daemon=True)
+            cls.fake_ai_thread.start()
+
+            # Reuse a local speech model when it is already on this computer, so the test never downloads one.
+            local_models = ROOT / "data" / "models"
+            model = local_models / config.ASR_MODEL_NAME
+            have_model = bool((model / "tokens.txt").is_file()
+                              and any(model.glob("encoder*.onnx"))
+                              and any(model.glob("decoder*.onnx"))
+                              and any(model.glob("joiner*.onnx")))
+
             cls.server_env = {
                 **os.environ,
                 "PEAKCUT_DATA": str(cls.data_dir),
+                "PEAKCUT_MODELS": str(local_models if have_model else cls.data_dir / "models"),
                 "PEAKCUT_PORT": str(cls.port),
                 "PEAKCUT_PUBLIC_URL": cls.base_url,
                 "PEAKCUT_HOST": "127.0.0.1",
@@ -93,7 +143,7 @@ class E2EGlobalHarness:
                 "GOOGLE_CLIENT_SECRET": "",
                 "PEAKCUT_AI_PROVIDER": "ollama",
                 "PEAKCUT_AI_MODELS": "test-model",
-                "PEAKCUT_AI_BASE_URL": "http://127.0.0.1:9/v1",
+                "PEAKCUT_AI_BASE_URL": cls.fake_ai_url,
                 "PEAKCUT_AI_KEY": "",
                 "PEAKCUT_UPLOAD_PART_MB": "5",
                 "PEAKCUT_MAX_UPLOAD_MB": "64",
@@ -150,6 +200,14 @@ class E2EGlobalHarness:
         cls.admin_client, cls.admin_user = cls.get_client("admin_e2e@example.com", "AdminPass123!", "Admin", is_admin=True)
 
     @classmethod
+    def reset_ai(cls):
+        """Forget settings saved by a test, so the next test uses the local stand-in again."""
+        try:
+            (cls.data_dir / "ai.json").unlink(missing_ok=True)
+        except OSError:
+            pass
+
+    @classmethod
     def stop(cls):
         if cls.server_process:
             cls.server_process.terminate()
@@ -158,6 +216,10 @@ class E2EGlobalHarness:
             except subprocess.TimeoutExpired:
                 cls.server_process.kill()
             cls.server_process = None
+        if cls.fake_ai:
+            cls.fake_ai.shutdown()
+            cls.fake_ai.server_close()
+            cls.fake_ai = None
         try:
             db.engine.dispose()
         except Exception:
@@ -376,7 +438,9 @@ class TestTier1FeatureCoverage(unittest.TestCase):
     def test_t1_f4_01_ai_settings_save_provider(self):
         c = E2EGlobalHarness.admin_client
         key = "test-ai-key-0123456789abcdef"
-        r = c.put("/api/ai", json={"provider": "gemini", "models": "gemini-2.5-flash", "key": key})
+        self.addCleanup(E2EGlobalHarness.reset_ai)
+        r = c.put("/api/ai", json={"provider": "gemini", "models": "gemini-2.5-flash", "key": key,
+                                    "base_url": E2EGlobalHarness.fake_ai_url})
         self.assertEqual(r.status_code, 200)
         data = r.json()
         self.assertTrue(data["ready"])
@@ -895,8 +959,9 @@ class TestTier4RealWorldScenarios(unittest.TestCase):
     def test_t4_02_scenario_signup_custom_ai_key_multiclip_watermark(self):
         """Scenario 2: Account Sign-up -> Custom AI Key Setting -> Multi-clip Extraction -> Watermark Toggle."""
         c = E2EGlobalHarness.admin_client
+        self.addCleanup(E2EGlobalHarness.reset_ai)
         # 1. Custom AI configuration
-        r_ai = c.put("/api/ai", json={"provider": "custom", "models": "gpt-4o-mini", "base_url": "https://api.example.com/v1", "key": "custom-key-12345678"})
+        r_ai = c.put("/api/ai", json={"provider": "custom", "models": "gpt-4o-mini", "base_url": E2EGlobalHarness.fake_ai_url, "key": "custom-key-12345678"})
         self.assertEqual(r_ai.status_code, 200)
         self.assertTrue(r_ai.json()["ready"])
         # 2. Extract 2 clips with different watermark settings

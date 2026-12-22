@@ -57,6 +57,12 @@ IG_SCOPES = "instagram_business_basic,instagram_business_content_publish"
 TT = "https://open.tiktokapis.com/v2"
 TT_SCOPES = "user.info.basic,video.publish"
 PLATFORM_NAMES = {"youtube": "YouTube", "instagram": "Instagram", "tiktok": "TikTok"}
+PROVIDER_NAMES = {"youtube": "google", "instagram": "instagram", "tiktok": "tiktok"}
+USE_ANOTHER_ACCOUNT_STEPS = [
+    "If the Google account you want is not shown, choose 'Use another account' on Google's sign-in page.",
+    "If Google still uses an existing browser session, open a private window or a separate browser profile and connect again.",
+    "Sign in to the intended Google account, leave every YouTube permission ticked, then come back here.",
+]
 
 
 def _dir() -> Path:
@@ -432,11 +438,11 @@ def save_app(platform: str, cid: str, secret: str, config_id=None, opened=None) 
     return apps_public()
 
 
-def _new_state(platform: str) -> str:
+def _new_state(platform: str, profile: bool = False) -> str:
     state = secrets.token_urlsafe(16)
     for k in [k for k, v in list(_states.items()) if time.time() - v[1] > 900]:
         _states.pop(k, None)
-    _states[state] = (ctx.uid(), time.time(), platform)
+    _states[state] = (ctx.uid(), time.time(), platform, bool(profile))
     return state
 
 
@@ -444,9 +450,10 @@ def _take_state(state: str, platform: str):
     got = _states.pop(state or "", None)
     if not got or got[0] != ctx.uid() or got[2] != platform or time.time() - got[1] > 900:
         raise ValueError("This sign-in has expired. Press Connect again.")
+    return bool(got[3]) if len(got) > 3 else False
 
 
-def connect_url(platform: str, profile: bool = False) -> str:
+def connect_url(platform: str, profile: bool = False, login_hint: str = "") -> str:
     """Where the Connect button sends the browser: the platform's own sign-in page.
 
     `profile=True` is only for the separate owner-requested YouTube reauthorization that asks for profile-edit
@@ -457,12 +464,15 @@ def connect_url(platform: str, profile: bool = False) -> str:
     if not can_connect(platform):
         raise ValueError(f"Connecting {PLATFORM_NAMES[platform]} isn't set up on this server yet.")
     cid, _ = app_keys(APP_FOR[platform])
-    state, redirect = _new_state(platform), redirect_for(platform)
+    state, redirect = _new_state(platform, profile), redirect_for(platform)
     if platform == "youtube":
         scopes = YT_SCOPES + (" " + YT_PROFILE_SCOPE if profile else "")
-        return "https://accounts.google.com/o/oauth2/v2/auth?" + urlencode({
-            "client_id": cid, "redirect_uri": redirect, "response_type": "code", "scope": scopes,
-            "access_type": "offline", "prompt": "consent", "state": state})
+        params = {"client_id": cid, "redirect_uri": redirect, "response_type": "code", "scope": scopes,
+                  "access_type": "offline", "prompt": "select_account consent", "state": state}
+        hint = str(login_hint or "").strip()[:200]
+        if hint and re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", hint):
+            params["login_hint"] = hint  # an optional hint only: the account chooser stays in control
+        return "https://accounts.google.com/o/oauth2/v2/auth?" + urlencode(params)
     if platform == "instagram" and ig_config():
         # exactly the login link Meta's dashboard gives for an "Instagram Login Compatible" configuration: the page
         # leads with "Continue with Instagram", so people sign in with Instagram, not a Facebook account
@@ -482,6 +492,393 @@ def connect_finish(platform: str, code: str, state: str) -> dict:
     if not code:
         raise ValueError("The platform did not send a sign-in code. Try again.")
     return {"youtube": _youtube_finish, "instagram": _instagram_finish, "tiktok": _tiktok_finish}[platform](code)
+
+
+# ------------------------------------------------------------------ pending sign-in confirmation (Google/YouTube)
+def _pending_file() -> Path:
+    return _dir() / "pending.json"
+
+
+def _pending_raw() -> list:
+    f = _pending_file()
+    if not f.exists():
+        return []
+    try:
+        data = json.loads(f.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    return data if isinstance(data, list) else []
+
+
+def _pending_store(items: list) -> None:
+    _atomic_write(_pending_file(), json.dumps(items, indent=1).encode())
+    ctx.bump()
+
+
+def _new_pending(platform: str, grant: dict, candidates: list) -> dict:
+    now = time.time()
+    pid = secrets.token_urlsafe(18)
+    keep = [p for p in _pending_raw() if float(p.get("expires") or 0) > now]
+    keep.append({"id": pid, "user": ctx.uid(), "platform": platform, "created": now, "expires": now + 900,
+                 "grant": _seal_account(grant), "candidates": [dict(c) for c in candidates]})
+    _pending_store(keep)
+    return pending_public(pid)
+
+
+def _pending_row(pid: str) -> dict:
+    now, uid = time.time(), ctx.uid()
+    items = _pending_raw()
+    row = next((p for p in items if p.get("id") == pid and p.get("user") == uid), None)
+    if not row:
+        raise LookupError("No sign-in is waiting for confirmation.")
+    if float(row.get("expires") or 0) <= now:
+        _pending_store([p for p in items if p.get("id") != pid])
+        raise ValueError("This sign-in confirmation expired. Press Connect again.")
+    return row
+
+
+def _pending_public(row: dict) -> dict:
+    cands = [{"id": c.get("id", ""), "provider_account_id": c.get("provider_account_id", ""),
+              "name": c.get("name", ""), "handle": c.get("handle", ""), "platform": c.get("platform", "youtube")}
+             for c in (row.get("candidates") or []) if isinstance(c, dict)]
+    platform = str(row.get("platform") or "youtube")
+    return {"ok": True, "pending_id": row["id"], "platform": platform,
+            "platform_label": PLATFORM_NAMES.get(platform, platform), "expires": row.get("expires"),
+            "candidates": cands, "requires_choice": len(cands) > 1, "confirm_before_save": True,
+            "use_another_account_steps": list(USE_ANOTHER_ACCOUNT_STEPS),
+            "message": "Check the account or channel below before saving. Nothing is saved until you confirm."}
+
+
+def pending_public(pid: str) -> dict:
+    return _pending_public(_pending_row(str(pid or "")))
+
+
+def pending_cancel(pid: str) -> dict:
+    pid = str(pid or "")
+    items = _pending_raw()
+    keep = [p for p in items if not (p.get("id") == pid and p.get("user") == ctx.uid())]
+    _pending_store(keep)
+    return {"ok": True, "pending_id": pid, "cancelled": True, "existing_accounts_preserved": True}
+
+
+def pending_confirm(pid: str, account_ids) -> dict:
+    row = _pending_row(str(pid or ""))
+    wanted = [str(x) for x in (account_ids if isinstance(account_ids, (list, tuple)) else [account_ids]) if str(x).strip()]
+    if not wanted:
+        raise ValueError("Select at least one channel to connect.")
+    by_id = {str(c.get("id")): c for c in (row.get("candidates") or []) if isinstance(c, dict)}
+    chosen = []
+    for aid in dict.fromkeys(wanted):
+        if aid not in by_id:
+            raise ValueError("That channel was not part of this sign-in. Start Connect again.")
+        chosen.append(by_id[aid])
+    grant = _open_account(row.get("grant") or {})
+    saved = []
+    for c in chosen:
+        saved.append(_youtube_save(c, grant))
+    items = [p for p in _pending_raw() if p.get("id") != row["id"]]
+    _pending_store(items)
+    return {"ok": True, "pending_id": row["id"], "platform": row.get("platform"),
+            "accounts": [_safe_account(a) for a in saved],
+            "connected": [a.get("platform", "") for a in saved]}
+
+
+def _provider_account_id(acc: dict) -> str:
+    if acc.get("provider_account_id"):
+        return str(acc["provider_account_id"])
+    aid, plat = str(acc.get("id") or ""), acc.get("platform")
+    if plat == "youtube":
+        return aid[3:] if aid.startswith("yt_") else aid
+    if plat == "instagram":
+        return str(acc.get("user_id") or (aid[3:] if aid.startswith("ig_") else aid))
+    if plat == "tiktok":
+        return str(acc.get("open_id") or (aid[3:] if aid.startswith("tt_") else aid))
+    return ""
+
+
+def granted_scopes(acc: dict) -> list:
+    raw = (acc or {}).get("scopes") or (acc or {}).get("scope") or ""
+    if isinstance(raw, (list, tuple, set)):
+        parts = [str(x) for x in raw]
+    else:
+        parts = re.split(r"[\s,]+", str(raw))
+    return sorted({p.strip() for p in parts if p.strip()})
+
+
+def account_limits(acc: dict) -> dict:
+    lim = (acc or {}).get("limits") if isinstance((acc or {}).get("limits"), dict) else {}
+    out = {"daily_cap": None, "min_gap_min": None}
+    for key, lo, hi in (("daily_cap", 1, 20), ("min_gap_min", 0, 1440)):
+        try:
+            val = int(lim[key]) if lim.get(key) is not None and lim.get(key) != "" else None
+        except (TypeError, ValueError):
+            val = None
+        if val is not None:
+            out[key] = max(lo, min(hi, val))
+    return out
+
+
+def _connection_status(acc: dict) -> str:
+    if acc.get("needs_reconnect"):
+        return "needs_reconnect"
+    if acc.get("needs_reauth") or acc.get("expired") or str(acc.get("status") or "").lower() in (
+            "expired", "connection_expired", "reauth"):
+        return "connection_expired"
+    return "connected"
+
+
+def _token_status(acc: dict) -> str:
+    if acc.get("needs_reconnect"):
+        return "needs_reconnect"
+    if acc.get("needs_reauth") or acc.get("expired"):
+        return "expired"
+    try:
+        exp = float(acc.get("expires") or 0)
+    except (TypeError, ValueError):
+        exp = 0.0
+    if exp and exp <= time.time():
+        return "expired"
+    plat = acc.get("platform")
+    if plat in ("youtube", "tiktok") and acc.get("refresh_token"):
+        return "refreshable"
+    if plat == "instagram" and acc.get("token"):
+        return "renewable"
+    return "active"
+
+
+def _stamp(ts) -> str:
+    try:
+        t = float(ts or 0)
+    except (TypeError, ValueError):
+        t = 0.0
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t)) if t > 0 else ""
+
+
+def _post_window(aid: str) -> tuple:
+    try:
+        from . import posting
+        rows = posting._mine()
+    except Exception:  # noqa: BLE001 - account metadata must never fail because of the queue
+        return 0.0, "", 0.0, ""
+    mine = [p for p in rows if p.get("account") == aid]
+    posted = [float(p.get("posted_at") or 0) for p in mine if p.get("status") == "posted"]
+    sched = [float(p.get("due_at") or 0) for p in mine if p.get("status") == "scheduled" and p.get("due_at")]
+    last = max(posted or [0.0])
+    nxt = min(sched) if sched else 0.0
+    return last, _stamp(last), nxt, _stamp(nxt)
+
+
+def _safe_account(acc: dict) -> dict:
+    """Account metadata for pages, reports and agents. Token contents are never included."""
+    aid, plat = acc["id"], acc["platform"]
+    limits = account_limits(acc)
+    allowed = [str(x) for x in (acc.get("allowed_campaigns") or []) if str(x).strip()]
+    last, last_t, nxt, nxt_t = _post_window(aid)
+    scopes = granted_scopes(acc)
+    kits = [{"id": str(k.get("id") or ""), "campaign": str(k.get("campaign") or ""),
+             "status": str(k.get("status") or ""), "updated_at": float(k.get("updated_at") or 0)}
+            for k in (acc.get("brand_kits") or []) if isinstance(k, dict)]
+    status = _connection_status(acc)
+    name = acc.get("name") or acc.get("display_name") or aid
+    handle = str(acc.get("handle") or (name if str(name).startswith("@") else ""))
+    return {"id": aid, "platform": plat, "label": PLATFORM_NAMES[plat],
+            "provider": acc.get("provider") or PROVIDER_NAMES.get(plat, plat),
+            "provider_account_id": _provider_account_id(acc),
+            "name": name, "display_name": str(acc.get("display_name") or name), "handle": handle,
+            "added": float(acc.get("added") or 0), "detail": acc.get("detail", ""),
+            "connection_status": status, "oauth_status": status,
+            "scopes": scopes, "scopes_summary": ", ".join(scopes),
+            "last_validated": float(acc.get("last_validated") or 0),
+            "last_validated_text": _stamp(acc.get("last_validated")),
+            "token_status": _token_status(acc),
+            "expires_at": float(acc.get("expires") or 0), "expires_at_text": _stamp(acc.get("expires")),
+            "refresh_available": bool(acc.get("refresh_token") or (plat == "instagram" and acc.get("token"))),
+            "last_refresh_at": float(acc.get("last_refresh_at") or 0),
+            "last_refresh_at_text": _stamp(acc.get("last_refresh_at")),
+            "last_error": _redact(acc.get("last_error") or ""),
+            "limits": limits, "daily_cap": limits.get("daily_cap"), "min_gap_min": limits.get("min_gap_min"),
+            "campaign_eligibility": {"allowlist": allowed, "all_campaigns": not allowed},
+            "brand_kits": kits,
+            "last_post_at": last, "last_post_text": last_t,
+            "next_post_at": nxt, "next_post_text": nxt_t}
+
+
+def _youtube_exchange(code: str, profile: bool = False) -> dict:
+    cid, secret = app_keys("google")
+    tok = _check(httpx.post("https://oauth2.googleapis.com/token", data={
+        "code": code, "client_id": cid, "client_secret": secret,
+        "redirect_uri": redirect_for("youtube"), "grant_type": "authorization_code"}, timeout=30), "Google sign-in").json()
+    if "refresh_token" not in tok:
+        raise ValueError("Google did not return a long-lived sign-in. Remove PeakCut's access in your Google account and connect again.")
+    scope = str(tok.get("scope") or "")
+    granted = set(granted_scopes({"scope": scope}))
+    if not granted:
+        raise ValueError("Google did not return the YouTube permissions PeakCut needs. Connect again and leave every permission ticked.")
+    required = set(YT_SCOPES.split()) | ({YT_PROFILE_SCOPE} if profile else set())
+    if not required <= granted:
+        raise ValueError("Google did not grant all the YouTube permissions PeakCut needs. Connect again and leave every permission ticked.")
+    return {"refresh_token": tok["refresh_token"], "access_token": tok["access_token"],
+            "scope": scope, "scopes": sorted(granted),
+            "expires": time.time() + float(tok.get("expires_in", 3600) or 3600) - 60}
+
+
+def _youtube_channels(access_token: str) -> list:
+    ch = _check(httpx.get("https://www.googleapis.com/youtube/v3/channels",
+                          params={"part": "snippet", "mine": "true"},
+                          headers={"Authorization": f"Bearer {access_token}"}, timeout=30), "Reading the channels").json()
+    items = ch.get("items") or []
+    if not items:
+        raise ValueError("That Google account has no YouTube channel. Create one on YouTube, then connect again.")
+    out = []
+    for item in items:
+        if not isinstance(item, dict) or not item.get("id"):
+            continue
+        sn = item.get("snippet") or {}
+        title = str(sn.get("title") or "YouTube channel")
+        handle = str(sn.get("customUrl") or "")
+        out.append({"id": f"yt_{item['id']}", "provider_account_id": str(item["id"]), "name": title,
+                    "display_name": title, "handle": handle, "platform": "youtube"})
+    if not out:
+        raise ValueError("That Google account has no YouTube channel. Create one on YouTube, then connect again.")
+    return out
+
+
+def _youtube_save(candidate: dict, grant: dict) -> dict:
+    now = time.time()
+    cid = str(candidate.get("provider_account_id") or str(candidate.get("id") or "").removeprefix("yt_"))
+    name = candidate.get("name") or "YouTube channel"
+    acc = {"id": f"yt_{cid}", "platform": "youtube", "provider": "google", "provider_account_id": cid,
+           "name": name, "display_name": candidate.get("display_name") or name,
+           "handle": str(candidate.get("handle") or ""), "added": now,
+           "refresh_token": grant.get("refresh_token", ""), "access_token": grant.get("access_token", ""),
+           "scope": str(grant.get("scope") or ""), "scopes": list(grant.get("scopes") or granted_scopes(grant)),
+           "expires": float(grant.get("expires") or (now + 3540)),
+           "last_validated": now, "connection_status": "connected", "last_error": ""}
+    _put(acc)
+    return acc
+
+
+def connect_prepare_youtube(code: str, state: str) -> dict:
+    """Exchange Google's code, list every authorized channel and wait for the owner's explicit confirmation."""
+    profile = _take_state(state, "youtube")
+    code = (code or "").split("#")[0]
+    if not code:
+        raise ValueError("Google did not send a sign-in code. Try again.")
+    grant = _youtube_exchange(code, profile=profile)
+    candidates = _youtube_channels(grant["access_token"])
+    return _new_pending("youtube", grant, candidates)
+
+
+def set_limits(aid: str, daily_cap=None, min_gap_min=None) -> dict:
+    """Owner-configured posting limits for one account. None or empty clears that limit."""
+    def _val(v, lo, hi, name):
+        if v is None or v == "":
+            return None
+        try:
+            n = int(v)
+        except (TypeError, ValueError):
+            raise ValueError(f"{name} must be a whole number.") from None
+        if not lo <= n <= hi:
+            raise ValueError(f"{name} must be between {lo} and {hi}.")
+        return n
+    cap = _val(daily_cap, 1, 20, "Daily cap")
+    gap = _val(min_gap_min, 0, 1440, "Minimum gap")
+    with _lock:
+        items = _all()
+        acc = next((a for a in items if a.get("id") == aid), None)
+        if not acc:
+            raise LookupError(aid)
+        acc["limits"] = {"daily_cap": cap, "min_gap_min": gap}
+        _write("accounts.json", items)
+        return _safe_account(acc)
+
+
+def set_campaign_eligibility(aid: str, campaigns) -> dict:
+    """Owner-configured campaign allowlist for one account. An empty list means all campaigns."""
+    raw = campaigns if isinstance(campaigns, (list, tuple)) else str(campaigns or "").split(",")
+    allowed = []
+    for x in raw:
+        s = str(x or "").strip()[:120]
+        if s and s not in allowed:
+            allowed.append(s)
+    allowed = allowed[:100]
+    with _lock:
+        items = _all()
+        acc = next((a for a in items if a.get("id") == aid), None)
+        if not acc:
+            raise LookupError(aid)
+        acc["allowed_campaigns"] = allowed
+        _write("accounts.json", items)
+        return _safe_account(acc)
+
+
+def eligible_for_campaign(aid: str, campaign_key: str) -> bool:
+    acc = get(aid)
+    if not acc:
+        return False
+    allow = [str(x) for x in (acc.get("allowed_campaigns") or []) if str(x).strip()]
+    return not allow or str(campaign_key or "") in allow
+
+
+def link_brand_kit(account_id: str, kit_id: str, campaign_key: str = "", status: str = "") -> None:
+    """Record that a brand kit belongs to this account. No tokens or ownership data are changed."""
+    aid, kid = str(account_id or "").strip(), str(kit_id or "").strip()
+    if not aid or not kid:
+        return
+    try:
+        with _lock:
+            items = _all()
+            acc = next((a for a in items if a.get("id") == aid), None)
+            if not acc:
+                return
+            rows = [dict(r) for r in (acc.get("brand_kits") or []) if isinstance(r, dict) and r.get("id") != kid]
+            rows.append({"id": kid, "campaign": str(campaign_key or ""), "status": str(status or ""),
+                         "updated_at": time.time()})
+            acc["brand_kits"] = rows
+            _write("accounts.json", items)
+    except Exception:  # noqa: BLE001 - kit association must not stop kit work
+        pass
+
+
+def disconnect(aid: str, revoke: bool = False) -> dict:
+    """Disconnect or revoke one account only. Other accounts, including other channels on the same Google grant,
+    are kept. No token secret is returned or logged."""
+    aid = str(aid or "")
+    shared = False
+    revoked = False
+    with _lock:
+        items = _all()
+        acc = next((a for a in items if a.get("id") == aid), None)
+        if not acc:
+            raise LookupError(aid)
+        others = [a for a in items if a.get("id") != aid]
+        if revoke:
+            try:
+                token = ""
+                if acc.get("platform") == "youtube" and acc.get("refresh_token"):
+                    token = _token_field(acc, "refresh_token")
+                    shared = any(o.get("platform") == "youtube" and o.get("refresh_token") and
+                                 _token_field(o, "refresh_token") == token for o in others)
+                    if token and not shared:
+                        httpx.post("https://oauth2.googleapis.com/revoke", data={"token": token}, timeout=15)
+                        revoked = True
+                elif acc.get("platform") == "tiktok" and acc.get("access_token"):
+                    token = _token_field(acc, "access_token")
+                    cid, secret = app_keys("tiktok")
+                    httpx.post(f"{TT}/oauth/revoke/", data={"client_key": cid, "client_secret": secret,
+                                                                  "token": token}, timeout=15)
+                    revoked = True
+            except Exception:  # noqa: BLE001 - local disconnect still happens; never expose token errors
+                revoked = False
+        _write("accounts.json", others)
+    try:
+        from . import opslog
+        opslog.write("account_disconnected", user=ctx.uid(), account=aid, revoke=bool(revoke),
+                     provider_revoked=revoked, shared_grant_preserved=bool(shared))
+    except Exception:  # noqa: BLE001
+        pass
+    return {"ok": True, "id": aid, "disconnected": True, "provider_revoked": revoked,
+            "shared_grant_preserved": bool(shared), "existing_accounts_preserved": True}
 
 
 # ------------------------------------------------------------------ links the platforms can fetch a clip from
@@ -571,12 +968,25 @@ def get(aid):
 
 
 def list_accounts() -> list:
-    return [{"id": a["id"], "platform": a["platform"], "label": PLATFORM_NAMES[a["platform"]], "name": a["name"],
-             "added": a["added"], "detail": a.get("detail", "")} for a in _all()]
+    return [_safe_account(a) for a in _all()]
 
 
 def _put(acc):
     with _lock:
+        acc = dict(acc)
+        old = next((a for a in _all() if a["id"] == acc.get("id")), None)
+        if old:
+            # Reconnecting the same identity refreshes tokens and metadata but keeps owner settings and links.
+            for k in ("limits", "allowed_campaigns", "brand_kits", "added"):
+                if k in old and k not in acc:
+                    acc[k] = old[k]
+            if old.get("detail") and not acc.get("detail"):
+                acc["detail"] = old["detail"]
+        acc.setdefault("provider", PROVIDER_NAMES.get(acc.get("platform"), str(acc.get("platform") or "")))
+        acc.setdefault("provider_account_id", _provider_account_id(acc))
+        acc.setdefault("display_name", acc.get("name", ""))
+        if not acc.get("handle") and str(acc.get("name") or "").startswith("@"):
+            acc["handle"] = acc["name"]
         rest = [a for a in _all() if a["id"] != acc["id"]]
         _write("accounts.json", rest + [acc])
 
@@ -592,7 +1002,7 @@ def _redact(text) -> str:
     out = str(text or "")
     out = _re.sub(r"(?i)(bearer\s+)[A-Za-z0-9._~+/\-=]+", r"\1[redacted]", out)
     out = _re.sub(r"(?i)((?:access_token|refresh_token|id_token|client_secret|token|password|api_key|secret)"
-                  r"[\"']?\s*[:=]\s*[\"']?)[^\s\"'&,}]+", r"\1[redacted]", out)
+                  r"[\"']?\s*[:=]\s*[\"']?)[^\s\"'&,}]+", "[redacted]", out)
     out = _re.sub(r"\bya29\.[A-Za-z0-9._\-]+", "[redacted]", out)
     out = _re.sub(r"\bEAA[A-Za-z0-9]{20,}", "[redacted]", out)
     return out[:300]
@@ -610,48 +1020,41 @@ def youtube_ready() -> bool:
 
 
 def _youtube_finish(code: str) -> dict:
-    cid, secret = app_keys("google")
-    tok = _check(httpx.post("https://oauth2.googleapis.com/token", data={
-        "code": code, "client_id": cid, "client_secret": secret,
-        "redirect_uri": redirect_for("youtube"), "grant_type": "authorization_code"}, timeout=30), "Google sign-in").json()
-    if "refresh_token" not in tok:
-        raise ValueError("Google did not return a long-lived sign-in. Remove Cut it by Ai With Atif's access in your Google account and connect again.")
-    ch = _check(httpx.get("https://www.googleapis.com/youtube/v3/channels", params={"part": "snippet", "mine": "true"},
-                          headers={"Authorization": f"Bearer {tok['access_token']}"}, timeout=30), "Reading the channel").json()
-    if not ch.get("items"):
-        raise ValueError("That Google account has no YouTube channel. Create one on YouTube, then connect again.")
-    item = ch["items"][0]
-    acc = {"id": f"yt_{item['id']}", "platform": "youtube", "name": item["snippet"]["title"], "added": time.time(),
-           "refresh_token": tok["refresh_token"], "access_token": tok["access_token"],
-           "scope": str(tok.get("scope") or ""),
-           "expires": time.time() + tok.get("expires_in", 3600) - 60}
-    _put(acc)
-    return acc
+    grant = _youtube_exchange(code)
+    candidates = _youtube_channels(grant["access_token"])
+    return _youtube_save(candidates[0], grant)
 
 
 def _yt_token(acc) -> str:
     if acc.get("expires", 0) > time.time():
         return _token_field(acc, "access_token")
     cid, secret = app_keys("google")
-    tok = _check(httpx.post("https://oauth2.googleapis.com/token", data={
-        "client_id": cid, "client_secret": secret,
-        "refresh_token": _token_field(acc, "refresh_token"), "grant_type": "refresh_token"}, timeout=30),
-        "Refreshing the YouTube sign-in").json()
-    acc.update(access_token=tok["access_token"], expires=time.time() + tok.get("expires_in", 3600) - 60)
+    try:
+        tok = _check(httpx.post("https://oauth2.googleapis.com/token", data={
+            "client_id": cid, "client_secret": secret,
+            "refresh_token": _token_field(acc, "refresh_token"), "grant_type": "refresh_token"}, timeout=30),
+            "Refreshing the YouTube sign-in").json()
+    except Exception as e:  # mark only this connection; other accounts keep working
+        acc.update(needs_reconnect=True, connection_status="needs_reconnect", last_error=_redact(e))
+        try:
+            _put(acc)
+        except Exception:  # noqa: BLE001
+            pass
+        raise
+    now = time.time()
+    acc.update(access_token=tok["access_token"], expires=now + float(tok.get("expires_in", 3600) or 3600) - 60,
+               last_refresh_at=now, last_validated=now, needs_reconnect=False, connection_status="connected",
+               last_error="")
     if tok.get("scope"):
         acc["scope"] = str(tok["scope"])
+        acc["scopes"] = granted_scopes({"scope": acc["scope"]})
     _put(acc)
     return tok["access_token"]
 
 
 def youtube_granted_scopes(acc) -> set:
     """Scopes Google actually granted this account, from the saved connect/refresh answer. Missing means none known."""
-    raw = (acc or {}).get("scopes") or (acc or {}).get("scope") or ""
-    if isinstance(raw, (list, tuple, set)):
-        parts = [str(x) for x in raw]
-    else:
-        parts = re.split(r"[\s,]+", str(raw))
-    return {p.strip() for p in parts if p.strip()}
+    return set(granted_scopes(acc))
 
 
 def youtube_profile_reauth_steps() -> list:
@@ -721,6 +1124,26 @@ def youtube_views(acc, ids: list) -> dict:
     return out
 
 
+def youtube_metrics(acc, ids: list) -> dict:
+    """Reported counts per YouTube video: views, likes and comments when the API gives them."""
+    out = {}
+    for i in range(0, len(ids), 50):
+        r = _check(httpx.get("https://www.googleapis.com/youtube/v3/videos",
+                             params={"part": "statistics", "id": ",".join(ids[i:i + 50])},
+                             headers={"Authorization": f"Bearer {_yt_token(acc)}"}, timeout=30), "Reading YouTube metrics").json()
+        for it in r.get("items", []):
+            st = it.get("statistics") or {}
+            row = {"views": int(st.get("viewCount", 0) or 0)}
+            for name, key in (("likes", "likeCount"), ("comments", "commentCount")):
+                if st.get(key) not in (None, ""):
+                    try:
+                        row[name] = int(st[key])
+                    except (TypeError, ValueError):
+                        pass
+            out[it["id"]] = row
+    return out
+
+
 # ------------------------------------------------------------------ Instagram (Instagram Login, professional accounts)
 def _instagram_finish_fb(code: str) -> dict:
     """Facebook login: the code becomes the person's access token (swapped for a 60-day one and renewed weekly), which
@@ -784,7 +1207,7 @@ def _instagram_finish_fb(code: str) -> dict:
                          "account to that Page (Instagram: Settings, Account type and tools, or the Page's settings), then connect again." + why)
     first = None
     for ig_id in ids[:5]:
-        acc = _instagram_save_fb(token, ig_id, fb_user)
+        acc = _instagram_save_fb(token, ig_id, fb_user, scopes=sorted(scopes))
         first = first or acc
     return first
 
@@ -840,14 +1263,22 @@ def _fb_long(token: str, cid: str = "", secret: str = "") -> str:
     return r.get("access_token") or token
 
 
-def _instagram_save_fb(token: str, ig_id: str, fb_user: str = "") -> dict:
+def _instagram_save_fb(token: str, ig_id: str, fb_user: str = "", scopes=None, expires_in=None) -> dict:
     # account_type only exists on Instagram's own API; asking Facebook's for it fails the whole read
     me = _check(httpx.get(f"{FB}/{ig_id}", params={"fields": "id,username", "access_token": token}, timeout=30),
                 "Reading the Instagram account").json()
     kind = str(me.get("account_type") or "")
-    acc = {"id": f"ig_{me.get('id') or ig_id}", "platform": "instagram", "api": "facebook", "name": "@" + str(me.get("username") or ig_id),
-           "added": time.time(), "user_id": str(me.get("id") or ig_id), "token": token, "token_time": time.time(),
-           "fb_user": fb_user, "detail": {"BUSINESS": "Business account", "MEDIA_CREATOR": "Creator account"}.get(kind.upper(), "")}
+    now = time.time()
+    uid = str(me.get("id") or ig_id)
+    username = str(me.get("username") or uid)
+    acc = {"id": f"ig_{uid}", "platform": "instagram", "provider": "instagram", "provider_account_id": uid,
+           "api": "facebook", "name": "@" + username, "display_name": username, "handle": "@" + username,
+           "added": now, "user_id": uid, "token": token, "token_time": now,
+           "fb_user": fb_user, "scopes": sorted(scopes or []),
+           "last_validated": now, "connection_status": "connected", "last_error": "",
+           "detail": {"BUSINESS": "Business account", "MEDIA_CREATOR": "Creator account"}.get(kind.upper(), "")}
+    if expires_in:
+        acc["expires"] = now + int(expires_in) - 60
     _put(acc)
     return acc
 
@@ -900,16 +1331,26 @@ def _instagram_finish(code: str) -> dict:
     long = _check(httpx.get(f"{IG}/access_token", params={"grant_type": "ig_exchange_token", "client_secret": secret,
                                                          "access_token": short["access_token"]}, timeout=30),
                   "Keeping the Instagram sign-in").json()
-    return _instagram_save(long["access_token"])
+    perm = str(short.get("permissions") or IG_SCOPES)
+    return _instagram_save(long["access_token"], scopes=[p.strip() for p in perm.split(",") if p.strip()],
+                           expires_in=long.get("expires_in"))
 
 
-def _instagram_save(token: str) -> dict:
+
+def _instagram_save(token: str, scopes=None, expires_in=None) -> dict:
     me = _check(httpx.get(f"{IG}/me", params={"fields": "user_id,username,account_type"},
                           headers={"Authorization": f"Bearer {token}"}, timeout=30), "Reading the Instagram account").json()
     kind = str(me.get("account_type") or "")
-    acc = {"id": f"ig_{me['user_id']}", "platform": "instagram", "name": "@" + me["username"], "added": time.time(),
-           "user_id": str(me["user_id"]), "token": token, "token_time": time.time(),
+    now = time.time()
+    uid, username = str(me["user_id"]), str(me["username"])
+    acc = {"id": f"ig_{uid}", "platform": "instagram", "provider": "instagram", "provider_account_id": uid,
+           "name": "@" + username, "display_name": username, "handle": "@" + username,
+           "added": now, "user_id": uid, "token": token, "token_time": now,
+           "scopes": sorted(scopes or []), "last_validated": now, "connection_status": "connected",
+           "last_error": "",
            "detail": {"BUSINESS": "Business account", "MEDIA_CREATOR": "Creator account"}.get(kind.upper(), "")}
+    if expires_in:
+        acc["expires"] = now + int(expires_in) - 60
     _put(acc)
     return acc
 
@@ -927,19 +1368,31 @@ def _ig_token(acc) -> str:
     if acc.get("api") == "facebook":
         if time.time() - acc.get("token_time", 0) > 7 * 86400:      # renewed weekly, so it never lapses while PeakCut is used
             try:
-                acc.update(token=_fb_long(_token_field(acc, "token")), token_time=time.time())
+                now = time.time()
+                acc.update(token=_fb_long(_token_field(acc, "token")), token_time=now, last_refresh_at=now,
+                           last_validated=now, needs_reconnect=False, connection_status="connected", last_error="")
                 _put(acc)
-            except Exception:  # noqa: BLE001 - keep using the current token until it truly expires
-                pass
+            except Exception as e:  # noqa: BLE001 - keep using the current token until it truly expires
+                acc.update(needs_reconnect=True, connection_status="needs_reconnect", last_error=_redact(e))
+                try:
+                    _put(acc)
+                except Exception:  # noqa: BLE001
+                    pass
         return _token_field(acc, "token")
     if time.time() - acc.get("token_time", 0) > 7 * 86400:  # tokens last 60 days; refresh weekly
         try:
             r = _check(httpx.get(f"{IG}/refresh_access_token", params={"grant_type": "ig_refresh_token"},
                                  headers={"Authorization": f"Bearer {_token_field(acc, 'token')}"}, timeout=30), "Refreshing").json()
-            acc.update(token=r["access_token"], token_time=time.time())
+            now = time.time()
+            acc.update(token=r["access_token"], token_time=now, last_refresh_at=now, last_validated=now,
+                       needs_reconnect=False, connection_status="connected", last_error="")
             _put(acc)
-        except Exception:  # noqa: BLE001 - keep using the current token until it truly expires
-            pass
+        except Exception as e:  # noqa: BLE001 - keep using the current token until it truly expires
+            acc.update(needs_reconnect=True, connection_status="needs_reconnect", last_error=_redact(e))
+            try:
+                _put(acc)
+            except Exception:  # noqa: BLE001
+                pass
     return _token_field(acc, "token")
 
 
@@ -994,6 +1447,25 @@ def instagram_views(acc, media_id: str):
     return int(data[0]["values"][0]["value"]) if data else None
 
 
+def instagram_metrics(acc, media_id: str) -> dict:
+    """Views plus optional likes/comments from Instagram when the API reports them."""
+    out = {}
+    v = instagram_views(acc, media_id)
+    if v is not None:
+        out["views"] = int(v)
+    try:
+        r = httpx.get(f"{_ig_host(acc)}/{media_id}", params={"fields": "like_count,comments_count"},
+                      headers={"Authorization": f"Bearer {_ig_token(acc)}"}, timeout=30)
+        if r.status_code == 200:
+            data = r.json() or {}
+            for name, key in (("likes", "like_count"), ("comments", "comments_count")):
+                if data.get(key) is not None:
+                    out[name] = int(data[key])
+    except Exception:  # noqa: BLE001 - optional counts never hide views
+        pass
+    return out
+
+
 # ------------------------------------------------------------------ TikTok (Login Kit + Content Posting API)
 def _tt(r, what):
     """TikTok answers with an "error" object even on success; anything but "ok" is a failure."""
@@ -1021,12 +1493,21 @@ def _tiktok_finish(code: str) -> dict:
     tok = _tt_tokens({"code": code, "grant_type": "authorization_code", "redirect_uri": redirect_for("tiktok")})
     if "video.publish" not in str(tok.get("scope", "")):
         raise ValueError("Cut it by Ai With Atif needs permission to post videos. Connect again and allow posting.")
-    acc = {"id": f"tt_{tok['open_id']}", "platform": "tiktok", "name": "TikTok account", "added": time.time(),
+    now = time.time()
+    scopes = [p.strip() for p in re.split(r"[\s,]+", str(tok.get("scope", ""))) if p.strip()]
+    acc = {"id": f"tt_{tok['open_id']}", "platform": "tiktok", "provider": "tiktok",
+           "provider_account_id": str(tok["open_id"]), "name": "TikTok account", "added": now,
            "open_id": tok["open_id"], "access_token": tok["access_token"], "refresh_token": tok["refresh_token"],
-           "expires": time.time() + int(tok.get("expires_in", 7200)) - 120}
+           "scope": str(tok.get("scope", "")), "scopes": scopes,
+           "expires": now + int(tok.get("expires_in", 7200)) - 120,
+           "last_validated": now, "connection_status": "connected", "last_error": ""}
     try:
         info = _tiktok_creator(acc)
-        acc["name"] = "@" + info["creator_username"] if info.get("creator_username") else info.get("creator_nickname") or acc["name"]
+        username = str(info.get("creator_username") or "")
+        nickname = str(info.get("creator_nickname") or "")
+        acc["name"] = "@" + username if username else (nickname or acc["name"])
+        acc["handle"] = "@" + username if username else ""
+        acc["display_name"] = nickname or username or acc["name"]
     except Exception:  # noqa: BLE001 - the name is only for showing
         pass
     _put(acc)
@@ -1036,10 +1517,21 @@ def _tiktok_finish(code: str) -> dict:
 def _tt_token(acc) -> str:
     if acc.get("expires", 0) > time.time():
         return _token_field(acc, "access_token")
-    tok = _tt_tokens({"grant_type": "refresh_token", "refresh_token": _token_field(acc, "refresh_token")})
+    try:
+        old_refresh = _token_field(acc, "refresh_token")
+        tok = _tt_tokens({"grant_type": "refresh_token", "refresh_token": old_refresh})
+    except Exception as e:  # mark only this connection; other accounts keep working
+        acc.update(needs_reconnect=True, connection_status="needs_reconnect", last_error=_redact(e))
+        try:
+            _put(acc)
+        except Exception:  # noqa: BLE001
+            pass
+        raise
     # every refresh hands out a new refresh token and retires the old one: keep the new one straight away
-    acc.update(access_token=tok["access_token"], refresh_token=tok.get("refresh_token", _token_field(acc, "refresh_token")),
-               expires=time.time() + int(tok.get("expires_in", 7200)) - 120)
+    now = time.time()
+    acc.update(access_token=tok["access_token"], refresh_token=tok.get("refresh_token", old_refresh),
+               expires=now + int(tok.get("expires_in", 7200)) - 120, last_refresh_at=now,
+               last_validated=now, needs_reconnect=False, connection_status="connected", last_error="")
     _put(acc)
     return tok["access_token"]
 
@@ -1052,6 +1544,36 @@ def _tt_post(acc, path_, body, what):
 
 def _tiktok_creator(acc) -> dict:
     return _tt_post(acc, "/post/publish/creator_info/query/", {}, "Reading the TikTok account")
+
+
+def tiktok_metrics(acc, ids: list) -> dict:
+    """Reported counts for TikTok videos: views, likes, comments and shares when the API gives them."""
+    ids = [str(x) for x in ids if x]
+    if not ids:
+        return {}
+    data = _tt_post(acc, "/video/query/?fields=id,view_count,like_count,comment_count,share_count",
+                    {"filters": {"video_ids": ids[:20]}}, "Checking TikTok views")
+    out = {}
+    for item in data.get("videos") or []:
+        vid = str(item.get("id") or "")
+        if not vid:
+            continue
+        row = {}
+        for name, key in (("views", "view_count"), ("likes", "like_count"), ("comments", "comment_count"),
+                          ("shares", "share_count")):
+            if item.get(key) is not None:
+                try:
+                    row[name] = int(item[key])
+                except (TypeError, ValueError):
+                    pass
+        if row:
+            out[vid] = row
+    return out
+
+
+def tiktok_views(acc, ids: list) -> dict:
+    """Reported view count per TikTok video."""
+    return {vid: row["views"] for vid, row in tiktok_metrics(acc, ids).items() if "views" in row}
 
 
 # PeakCut's visibility setting -> what TikTok calls it, best first

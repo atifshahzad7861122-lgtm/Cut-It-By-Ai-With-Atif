@@ -261,7 +261,7 @@ def _manual_fields(kit: dict, platform: str) -> list:
         c = (cap.get("fields") or {}).get(key) or {}
         out.append({"field": key, "label": {"display_name": "Display name", "handle": "Handle",
                                              "bio": "Bio", "avatar": "Profile picture", "banner": "Cover / banner"}.get(key, key),
-                    "value": vals.get(key, ""), "status": c.get("status", "not verified"),
+                    "value": vals.get(key, ""), "status": c.get("status", "not_verified"),
                     "peakcut_status": c.get("peakcut_status", "unsupported"),
                     "evidence": c.get("evidence", ""), "url": c.get("url", "")})
     return out

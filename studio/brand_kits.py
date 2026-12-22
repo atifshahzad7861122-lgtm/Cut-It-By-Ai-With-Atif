@@ -38,7 +38,7 @@ CAMPAIGN_FIELDS = ("duration", "aspect_ratio", "captions", "watermark", "hashtag
 # API capability we could verify. `peakcut_status` is what PeakCut can do with its current code and OAuth scopes:
 # YouTube bio and banner have an owner-approved adapter in `profile_updates.py`; other fields stay manual here.
 # Sources checked 2026-12-20: YouTube Data API v3 channels.update / channelBanners.insert, Instagram Graph API
-# IG User and /me references, TikTok API v2 user/info reference. Unknown platforms stay `not verified`.
+# IG User and /me references, TikTok API v2 user/info reference. Unknown platforms stay `not_verified`.
 PROFILE_CAPABILITIES = {
     "youtube": {
         "profile_edit": "supported",
@@ -59,7 +59,7 @@ PROFILE_CAPABILITIES = {
                     "evidence": "channels.update writes brandingSettings.channel.description (preserving other writable channel fields); requires one of youtube, youtube.force-ssl or youtubepartner, and owner preview + approval",
                     "required_scopes": ["https://www.googleapis.com/auth/youtube.force-ssl", "https://www.googleapis.com/auth/youtube", "https://www.googleapis.com/auth/youtubepartner"],
                     "url": "https://developers.google.com/youtube/data/reference/rest/v3/channels/update"},
-            "avatar": {"status": "not verified", "peakcut_status": "unsupported",
+            "avatar": {"status": "not_verified", "peakcut_status": "unsupported",
                        "evidence": "the channels.update writable-field list does not document an avatar/profile-picture write field",
                        "url": "https://developers.google.com/youtube/data/reference/rest/v3/channels/update"},
             "banner": {"status": "supported", "peakcut_status": "supported",
@@ -110,9 +110,9 @@ PROFILE_CAPABILITIES = {
                        "url": "https://developers.tiktok.com/docs/en/tiktok-api-v2-get-user-info"},
         }},
     "unknown": {
-        "profile_edit": "not verified",
+        "profile_edit": "not_verified",
         "reason": "Profile editing on this platform has not been verified, so do these steps by hand.",
-        "fields": {key: {"status": "not verified", "peakcut_status": "not verified",
+        "fields": {key: {"status": "not_verified", "peakcut_status": "not_verified",
                          "evidence": "platform not verified in PeakCut", "url": ""}
                    for key in ("display_name", "handle", "bio", "avatar", "banner")},
     },
@@ -614,7 +614,7 @@ def _copy_profile_text(kit: dict) -> str:
 
 
 def _profile_checklist(kit: dict, platform: str) -> list:
-    """Checklist shown after apply. Status uses supported/unsupported/not verified with its evidence."""
+    """Checklist shown after apply. Status uses supported, unsupported or not_verified with its evidence."""
     f = kit.get("fields") or {}
     assets = kit.get("assets") or {}
     cap = CAPABILITIES_FOR(platform)
@@ -626,8 +626,8 @@ def _profile_checklist(kit: dict, platform: str) -> list:
             ("banner", "Cover / banner", (assets.get("cover_preview") or {}).get("text") or "")]
     out = []
     for key, label, value in rows:
-        c = fields.get(key) or {"status": "not verified", "peakcut_status": "not verified", "evidence": "", "url": ""}
-        out.append({"field": key, "label": label, "value": value, "status": c.get("status", "not verified"),
+        c = fields.get(key) or {"status": "not_verified", "peakcut_status": "not_verified", "evidence": "", "url": ""}
+        out.append({"field": key, "label": label, "value": value, "status": c.get("status", "not_verified"),
                     "peakcut_status": c.get("peakcut_status", "unsupported"), "evidence": c.get("evidence", ""),
                     "url": c.get("url", ""), "done": False})
     return out
@@ -1013,6 +1013,7 @@ def create(campaign_key: str, account_id: str = "", brand_guide_text: str = "", 
     d = _read()
     d["kits"][kit["id"]] = kit
     _write(d)
+    accounts.link_brand_kit((kit.get("account") or {}).get("id"), kit["id"], kit["campaign"]["key"], kit.get("status"))
     opslog.write("brand_kit_created", user=uid, kit=kit["id"], campaign=kit["campaign"]["key"],
                  rules_version=kit["campaign"]["rules_version"], ok=kit["validation"]["ok"])
     return copy.deepcopy(kit)
@@ -1145,6 +1146,8 @@ def _save(kit: dict, now: float, action: str, note: str = "", details: dict = No
     d = _read()
     d["kits"][kit["id"]] = copy.deepcopy(kit)
     _write(d)
+    accounts.link_brand_kit((kit.get("account") or {}).get("id"), kit["id"],
+                            (kit.get("campaign") or {}).get("key"), kit.get("status"))
 
 
 def _check_rules_current(kit: dict, uid: str) -> dict:

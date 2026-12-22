@@ -7044,9 +7044,26 @@ async function drawSettings() {
       const app = (key, name, logo, bg, desc, action, list) => `<div class="appcard"><span class="applogo" style="background:${bg}">${logo}</span>
           <div class="apptx"><b>${name}</b><span>${desc}</span>${list}</div><div class="appact">${action}</div></div>`;
       const mine = plat => conn.filter(a => (a.platform || a.label || "").toLowerCase().includes(plat));
-      const listOf = arr => arr.length ? `<div class="applist">${arr.map(a => `<div class="accrow"><span class="accav" aria-hidden="true">${esc((a.name || "?").replace(/^@/, "").charAt(0))}</span>
-          <div class="acctx"><b>${esc(a.name)}</b><span>${esc(a.detail || `Added ${new Date((a.added || 0) * 1000).toLocaleDateString([], {day: "numeric", month: "short", year: "numeric"})}`)}</span></div>
-          <span class="pill ok"><i></i>Connected</span><button class="btn sm ghost" data-act="accremove" data-id="${esc(a.id)}">Disconnect</button></div>`).join("")}</div>` : "";
+      const listOf = arr => arr.length ? `<div class="applist">${arr.map(a => {
+        const st = a.connection_status || "connected";
+        const lim = a.limits || {}, elig = a.campaign_eligibility || {};
+        const el = (elig.allowlist && elig.allowlist.length) ? elig.allowlist.join(", ") : "all campaigns";
+        const kits = (a.brand_kits || []).map(k => `${k.id}:${k.status}`).join(", ") || "none";
+        const pill = st === "connected" ? `<span class="pill ok"><i></i>Connected</span>` : `<span class="pill"><i></i>${esc(st)}</span>`;
+        return `<div class="accrow"><span class="accav" aria-hidden="true">${esc((a.name || "?").replace(/^@/, "").charAt(0))}</span>
+          <div class="acctx"><b>${esc(a.name)}</b>
+            <span>${esc(a.label || a.platform || "")}${a.provider_account_id ? " · ID " + esc(a.provider_account_id) : ""}${a.handle ? " · " + esc(a.handle) : ""}</span>
+            <span>OAuth: ${esc(a.oauth_status || st)} · Permissions: ${esc((a.scopes || []).length ? (a.scopes || []).join(", ") : "not reported")}</span>
+            <span>Last checked: ${esc(a.last_validated_text || "not yet")} · Daily cap: ${esc(lim.daily_cap ?? "server default")} · Min gap: ${esc(lim.min_gap_min ?? "none")} min</span>
+            <span>Campaigns: ${esc(el)} · Brand kits: ${esc(kits)}</span>
+            <span>Last post: ${esc(a.last_post_text || "none")} · Next post: ${esc(a.next_post_text || "none")}</span>
+            ${a.last_error ? `<span class="warnline">${esc(a.last_error)}</span>` : ""}</div>
+          ${pill}
+          <button class="btn sm ghost" data-act="acclimits" data-id="${esc(a.id)}">Limits</button>
+          <button class="btn sm ghost" data-act="accelig" data-id="${esc(a.id)}">Campaigns</button>
+          <button class="btn sm ghost" data-act="accrevoke" data-id="${esc(a.id)}">Disconnect &amp; revoke</button>
+          <button class="btn sm ghost" data-act="accremove" data-id="${esc(a.id)}">Disconnect</button></div>`;
+      }).join("")}</div>` : "";
       const yt = '<svg viewBox="0 0 28 20" aria-hidden="true"><path fill="#FF0000" d="M27.4 3.12A3.52 3.52 0 0 0 24.92.64C22.73 0 14 0 14 0S5.27 0 3.08.64A3.52 3.52 0 0 0 .6 3.12C0 5.33 0 10 0 10s0 4.67.6 6.88a3.52 3.52 0 0 0 2.48 2.48C5.27 20 14 20 14 20s8.73 0 10.92-.64a3.52 3.52 0 0 0 2.48-2.48C28 14.67 28 10 28 10s0-4.67-.6-6.88z"/><path fill="#fff" d="M11.2 14.29 18.47 10 11.2 5.71z"/></svg>';
       const ig = '<svg viewBox="0 0 24 24" aria-hidden="true"><defs><radialGradient id="pcIgGrad" cx="28%" cy="108%" r="140%"><stop offset="0" stop-color="#FFDD55"/><stop offset=".1" stop-color="#FFDD55"/><stop offset=".5" stop-color="#FF543E"/><stop offset=".7" stop-color="#C837AB"/><stop offset="1" stop-color="#3771C8"/></radialGradient></defs><path fill="url(#pcIgGrad)" d="M12 2.16c3.2 0 3.58.01 4.85.07 1.17.05 1.8.25 2.23.41.56.22.96.48 1.38.9.42.42.68.82.9 1.38.16.42.36 1.06.41 2.23.06 1.27.07 1.65.07 4.85s-.01 3.58-.07 4.85c-.05 1.17-.25 1.8-.41 2.23a3.7 3.7 0 0 1-.9 1.38c-.42.42-.82.68-1.38.9-.42.16-1.06.36-2.23.41-1.27.06-1.65.07-4.85.07s-3.58-.01-4.85-.07c-1.17-.05-1.8-.25-2.23-.41a3.7 3.7 0 0 1-1.38-.9 3.7 3.7 0 0 1-.9-1.38c-.16-.42-.36-1.06-.41-2.23C2.17 15.58 2.16 15.2 2.16 12s.01-3.58.07-4.85c.05-1.17.25-1.8.41-2.23.22-.56.48-.96.9-1.38.42-.42.82-.68 1.38-.9.42-.16 1.06-.36 2.23-.41C8.42 2.17 8.8 2.16 12 2.16zM12 5.84a6.16 6.16 0 1 0 0 12.32 6.16 6.16 0 0 0 0-12.32zm0 10.16a4 4 0 1 1 0-8 4 4 0 0 1 0 8zm6.4-11.85a1.44 1.44 0 1 0 0 2.88 1.44 1.44 0 0 0 0-2.88z"/></svg>';
       const tt = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#25F4EE" transform="translate(-.7 -.7)" d="M19.59 6.69a4.83 4.83 0 0 1-3.77-4.25V2h-3.45v13.67a2.89 2.89 0 0 1-5.2 1.74 2.89 2.89 0 0 1 2.31-4.64c.3 0 .59.04.86.13v-3.5a6.37 6.37 0 0 0-.86-.05A6.34 6.34 0 0 0 3.15 15.7a6.34 6.34 0 0 0 10.86 4.43 6.3 6.3 0 0 0 1.81-4.43V8.73a8.2 8.2 0 0 0 4.77 1.52V6.8a4.85 4.85 0 0 1-1-.11z"/><path fill="#FE2C55" transform="translate(.7 .7)" d="M19.59 6.69a4.83 4.83 0 0 1-3.77-4.25V2h-3.45v13.67a2.89 2.89 0 0 1-5.2 1.74 2.89 2.89 0 0 1 2.31-4.64c.3 0 .59.04.86.13v-3.5a6.37 6.37 0 0 0-.86-.05A6.34 6.34 0 0 0 3.15 15.7a6.34 6.34 0 0 0 10.86 4.43 6.3 6.3 0 0 0 1.81-4.43V8.73a8.2 8.2 0 0 0 4.77 1.52V6.8a4.85 4.85 0 0 1-1-.11z"/><path fill="#000" d="M19.59 6.69a4.83 4.83 0 0 1-3.77-4.25V2h-3.45v13.67a2.89 2.89 0 0 1-5.2 1.74 2.89 2.89 0 0 1 2.31-4.64c.3 0 .59.04.86.13v-3.5a6.37 6.37 0 0 0-.86-.05A6.34 6.34 0 0 0 3.15 15.7a6.34 6.34 0 0 0 10.86 4.43 6.3 6.3 0 0 0 1.81-4.43V8.73a8.2 8.2 0 0 0 4.77 1.52V6.8a4.85 4.85 0 0 1-1-.11z"/></svg>';
@@ -7069,7 +7086,7 @@ async function drawSettings() {
           "Until TikTok reviews your app, clips are posted as private: only the account owner sees them."]};
       const card = (pf, name, logo, bg, desc) => {
         const accs = mine(pf), st = setup?.[pf], open = S.setupOpen === pf, g = GUIDE[pf];
-        const act = (ok[pf] ? `<a class="btn sm primary" href="/oauth/${pf}/start">${ic("plus")}${accs.length ? "Add another" : "Connect"}</a>`
+        const act = (ok[pf] ? `<a class="btn sm primary" href="/oauth/${pf}/start">${ic("plus")}${accs.length ? "Connect another account" : "Connect"}</a>`
             : admin ? `<button class="btn sm primary" data-act="appsetup" data-p="${pf}">${ic("cog")}Set up</button>` : `<span class="pill">Not set up on this server</span>`)
           + (ok[pf] && admin ? `<button class="btn sm ghost" data-act="appsetup" data-p="${pf}" title="Change this server's ${name} app">${ic("cog")}</button>` : "");
         const panel = open && st ? `<div class="appsetup">
@@ -7086,7 +7103,23 @@ async function drawSettings() {
         return `<div class="appcard"><div class="apphead"><span class="applogo">${logo}</span>
           <div class="apptx"><b>${name}${accs.length ? `<span class="appn">${accs.length} connected</span>` : ""}</b><span>${desc}</span></div><div class="appact">${act}</div></div>${listOf(accs)}${panel}</div>`;
       };
-      body.innerHTML = `<section class="set-sec"><h2>Connected apps</h2>${postSoon() ? soonBox() : ""}<p class="help"${postSoon() ? " hidden" : ""}>Connect the accounts Cut it by Ai With Atif posts clips to: press Connect, sign in on the platform's own page, and you're back here. Cut it by Ai With Atif never sees your passwords. Then pick which accounts each streamer posts to, in that creator's Setup.</p>
+      let pending = null, pendErr = "";
+      const reviewId = new URLSearchParams(location.search).get("connect_review");
+      if (reviewId) {
+        try { pending = await api(`/api/accounts/connect/${encodeURIComponent(reviewId)}`); }
+        catch (e) { pendErr = e.message || "This sign-in confirmation expired. Press Connect again."; }
+      }
+      const pendHtml = pending ? `<div class="appsetup" style="margin-bottom:14px">
+          <b>Confirm the ${esc(pending.platform_label)} account to connect</b>
+          <p class="sub">${esc(pending.message || "Check the account or channel below before saving.")}</p>
+          <div class="applist">${(pending.candidates || []).map(c => `<label class="ck" style="display:flex;gap:8px;align-items:flex-start;padding:7px 0"><input type="checkbox" data-pchoose value="${esc(c.id)}" ${(pending.candidates || []).length === 1 ? "checked" : ""}><span><b>${esc(c.name)}</b><br><span class="sub">${esc(c.platform)} · Channel ID ${esc(c.provider_account_id)}${c.handle ? " · " + esc(c.handle) : ""}</span></span></label>`).join("")}</div>
+          <p class="sub">${pending.requires_choice ? "More than one channel is available. Tick the exact channel(s) to connect; each becomes its own connection." : "Check this is the right Google identity and channel before saving."}</p>
+          <div class="row"><button class="btn primary" data-act="accconfirm" data-id="${esc(pending.pending_id)}">Confirm and connect</button>
+            <button class="btn ghost" data-act="acccancel" data-id="${esc(pending.pending_id)}">Cancel</button>
+            <a class="btn sm" href="/oauth/youtube/start">Use another account</a></div>
+          <p class="sub"><b>Use another account:</b> ${esc((pending.use_another_account_steps || []).join(" "))} A separate browser profile or private window can also help.</p>
+        </div>` : (pendErr ? `<p class="warnline">${esc(pendErr)}</p>` : "");
+      body.innerHTML = `<section class="set-sec"><h2>Connected apps</h2>${postSoon() ? soonBox() : ""}${pendHtml}<p class="help"${postSoon() ? " hidden" : ""}>Connect the accounts Cut it by Ai With Atif posts clips to: press Connect another account, sign in on the platform's own page, and you're back here. Cut it by Ai With Atif never sees your passwords. Then pick which accounts each streamer posts to, in that creator's Setup.</p>
         <div class="apps">
           ${card("youtube", "YouTube", yt, "#FF0000", "Post clips to your channel as Shorts.")}
           ${card("instagram", "Instagram", ig, "linear-gradient(45deg,#F58529,#DD2A7B,#8134AF)", "Post clips as Reels. Needs a Creator or Business account.")}
@@ -8945,9 +8978,43 @@ document.addEventListener("click", async e => {
       await send("/api/settings", {plans:p}, "PUT"); S.status = await api("/api/status"); toast("Plans saved", "ok"); return drawSettings();
     }
     if (a === "testalert") { await saveSettings(); await api("/api/alerts/test", {method:"POST"}); return toast("Test message sent. Check your phone.", "ok"); }
+    if (a === "accconfirm") {
+      const ids = $$("[data-pchoose]:checked").map(i => i.value);
+      if (!ids.length) return toast("Tick at least one channel to connect.", "bad");
+      const r = await send("/api/accounts/connect/confirm", {pending_id: d.id, account_ids: ids});
+      history.replaceState(null, "", location.pathname);
+      await tick(); toast(`${(r.accounts || []).length || ids.length} account(s) connected.`, "ok"); return drawSettings();
+    }
+    if (a === "acccancel") {
+      await send("/api/accounts/connect/cancel", {pending_id: d.id});
+      history.replaceState(null, "", location.pathname);
+      toast("Sign-in cancelled. Existing accounts are unchanged.", "ok"); return drawSettings();
+    }
+    if (a === "acclimits") {
+      const acc = (S.accounts || []).find(x => x.id === d.id) || {};
+      const cap = prompt("Daily posting cap for this account (1-20, blank = server default)", acc.limits?.daily_cap ?? "");
+      if (cap === null) return;
+      const gap = prompt("Minimum gap in minutes between posts for this account (0-1440, blank = none)", acc.limits?.min_gap_min ?? "");
+      if (gap === null) return;
+      await send(`/api/accounts/${encodeURIComponent(d.id)}/limits`, {daily_cap: cap === "" ? null : Number(cap), min_gap_min: gap === "" ? null : Number(gap)}, "PUT");
+      toast("Account limits saved", "ok"); await tick(); return drawSettings();
+    }
+    if (a === "accelig") {
+      const acc = (S.accounts || []).find(x => x.id === d.id) || {};
+      const cur = ((acc.campaign_eligibility || {}).allowlist || []).join(", ");
+      const val = prompt("Campaign IDs this account may post (comma separated, blank = all campaigns)", cur);
+      if (val === null) return;
+      await send(`/api/accounts/${encodeURIComponent(d.id)}/eligibility`, {campaigns: val.split(",").map(x => x.trim()).filter(Boolean)}, "PUT");
+      toast("Account campaign eligibility saved", "ok"); await tick(); return drawSettings();
+    }
+    if (a === "accrevoke") {
+      if (!await ask("Disconnect and revoke this account?", "This removes or revokes access for this one account only. Other connected accounts are kept.", "Disconnect & revoke", true)) return;
+      const r = await api(`/api/accounts/${encodeURIComponent(d.id)}?revoke=1`, {method:"DELETE"});
+      await tick(); toast(r?.shared_grant_preserved ? "Disconnected. The shared Google grant was kept for your other channels." : "Account disconnected", "ok"); return drawSettings();
+    }
     if (a === "accremove") {
       if (!await ask("Disconnect this account?", "Posts still waiting for it will fail.", "Disconnect", true)) return;
-      await api(`/api/accounts/${d.id}`, {method:"DELETE"}); await tick(); return drawSettings();
+      await api(`/api/accounts/${encodeURIComponent(d.id)}`, {method:"DELETE"}); await tick(); return drawSettings();
     }
     if (a === "cdview") return cdView(d.k);
     if (a === "cdset") return cdEdit(d.f, d.v);

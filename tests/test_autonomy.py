@@ -375,7 +375,7 @@ check("owner rollback restores the previous learning value and keeps an audit ro
 rep = autonomy.daily_report(USER, date=time.strftime("%Y-%m-%d"), now=time.time())
 names = rep["sheet_names"]
 check("daily workbook has all required sheets",
-      all(n in names for n in ("Daily Summary", "Campaigns", "Clips and Videos", "Social Accounts",
+      all(n in names for n in ("Daily Summary", "Campaigns", "Videos and Clips", "Accounts", "Brand Kits",
                                "Posts and Metrics", "Learning")), True)
 summary_sheet = next(rows for name, rows in rep["sheets"] if name == "Daily Summary")
 summary_map = {str(r[0]): r[1] for r in summary_sheet[1:]}

@@ -75,7 +75,8 @@ calls, uploads, tt = [], [], {"audited": False, "status": 0}
 def post(url, data=None, json=None, headers=None, params=None, timeout=None, content=None):
     calls.append(("POST", url, data or json, headers or {}))
     if url == "https://oauth2.googleapis.com/token":
-        return R(200, {"access_token": "yt-access", "refresh_token": "yt-refresh", "expires_in": 3600})
+        return R(200, {"access_token": "yt-access", "refresh_token": "yt-refresh", "expires_in": 3600,
+                       "scope": accounts.YT_SCOPES})
     if url == "https://api.instagram.com/oauth/access_token":
         if data["code"] != "igcode":
             return R(400, {"error_message": "bad code"})
@@ -147,7 +148,16 @@ prof_scope = parse_qs(prof_loc.query)["scope"][0]
 check("YouTube separate profile-edit reconnect asks for the profile-edit scope explicitly",
       (prof_loc.netloc, "youtube.upload" in prof_scope, "youtube.force-ssl" in prof_scope),
       ("accounts.google.com", True, True))
-check("YouTube: back on Connected apps, connected", (back.status_code, back.headers["location"].startswith("/app/settings/apps?connected=youtube")), (303, True))
+review_id = parse_qs(urlparse(back.headers["location"]).query).get("connect_review", [""])[0] if back.status_code == 303 else ""
+check("YouTube: callback waits for confirmation before saving anything", (back.status_code, bool(review_id),
+      any(x["platform"] == "youtube" for x in b.get("/api/accounts").json())), (303, True, False))
+pend = b.get(f"/api/accounts/connect/{review_id}").json() if review_id else {}
+check("YouTube: confirmation lists the channel name and ID without tokens",
+      (pend.get("pending_id"), [c["name"] for c in pend.get("candidates", [])],
+       [c["provider_account_id"] for c in pend.get("candidates", [])],
+       "yt-refresh" in json.dumps(pend)), (review_id, ["My Channel"], ["UC123"], False))
+r = b.post("/api/accounts/connect/confirm", json={"pending_id": review_id, "account_ids": [c["id"] for c in pend.get("candidates", [])]}, headers=ORIGIN)
+check("YouTube: owner confirms the exact channel and it is saved", (r.status_code, [a["name"] for a in r.json().get("accounts", [])]), (200, ["My Channel"]))
 loc, back = connect(b, "instagram", "igcode#_")
 q = parse_qs(loc.query)
 check("Instagram: Instagram's own page, with publishing permission", (loc.netloc, q["client_id"][0], "instagram_business_content_publish" in q["scope"][0]),

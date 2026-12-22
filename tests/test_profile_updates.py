@@ -207,7 +207,7 @@ check("YouTube bio and banner are separate supported fields with PeakCut adapter
       ("supported", "supported", "supported", "supported", ["bio", "banner"]))
 check("YouTube avatar stays not verified and manual only",
       (yt["fields"]["avatar"]["status"], yt["fields"]["avatar"]["peakcut_status"], "avatar" in yt["manual_only_fields"]),
-      ("not verified", "unsupported", True))
+      ("not_verified", "unsupported", True))
 check("YouTube profile-edit scope requirement is documented per field",
       (all(accounts.YT_PROFILE_SCOPE in yt["fields"][f]["required_scopes"] for f in ("bio", "banner")),
        accounts.YT_PROFILE_SCOPE == "https://www.googleapis.com/auth/youtube.force-ssl"),
@@ -223,7 +223,7 @@ check("TikTok has separate field entries, all unsupported, with official evidenc
       (sorted(tt["fields"]), all(v["status"] == "unsupported" and v["peakcut_status"] == "unsupported" and v["url"].startswith("https://developers.tiktok.com")
                                  for v in tt["fields"].values())),
       (["avatar", "banner", "bio", "display_name", "handle"], True))
-check("Unknown platform fields stay not verified", all(v["status"] == "not verified" for v in unk["fields"].values()), True)
+check("Unknown platform fields stay not verified", all(v["status"] == "not_verified" for v in unk["fields"].values()), True)
 steps = accounts.youtube_profile_reauth_steps()
 check("Owner reauthorization steps explain explicit scope and reconnect, not automatic escalation",
       (any("does not add profile-edit permission by itself" in s for s in steps), any("youtube.force-ssl" in s for s in steps),

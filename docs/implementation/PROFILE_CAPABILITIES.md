@@ -1,8 +1,8 @@
 # Account profile update capabilities (official evidence)
 
-Date checked: 2026-12-20. Scope: PeakCut single-owner workflow. No live account was logged into, read, changed, verified or posted to while checking these capabilities. The capability matrix in `studio/brand_kits.py` (`PROFILE_CAPABILITIES`) is the code source for the UI checklist, capability API response and `studio/profile_updates.py` adapter.
+Date checked: 2026-12-21. Scope: PeakCut single-owner workflow. No live account was logged into, read, changed, verified or posted to while checking these capabilities. The capability matrix in `studio/brand_kits.py` (`PROFILE_CAPABILITIES`) is the code source for the UI checklist, capability API response and `studio/profile_updates.py` adapter.
 
-Legend for `status`: `supported` means an official platform API document names a write operation or writable field for that field. `unsupported` means the reviewed official API reference documents only reads or does not expose that write. `not verified` means PeakCut has no confirmed official evidence for that field. `peakcut_status` says whether PeakCut has an implemented adapter for that field: YouTube `bio` and `banner` are `supported` only after an owner preview, an explicit profile-edit OAuth scope and per-field owner approval; all other fields stay manual.
+Legend for `status`: `supported` means an official platform API document names a write operation or writable field for that field. `unsupported` means the reviewed official API reference documents only reads or does not expose that write. `not_verified` means PeakCut has no confirmed official evidence for that field. `peakcut_status` says whether PeakCut has an implemented adapter for that field: YouTube `bio` and `banner` are `supported` only after an owner preview, an explicit profile-edit OAuth scope and per-field owner approval; all other fields stay manual.
 
 ## YouTube Data API v3
 
@@ -13,13 +13,13 @@ Sources reviewed:
 - `channelBanners.insert`: https://developers.google.com/youtube/v3/docs/channelBanners/insert
 - `channels.list` / branding settings guide: https://developers.google.com/youtube/data/reference/rest/v3/channels/list and https://developers.google.com/youtube/data/guides/implementation/channels
 
-| Field | Official API status | PeakCut status | Required OAuth scope | Evidence from the reviewed docs |
-| --- | --- | --- | --- | --- |
-| display_name (channel title) | unsupported | unsupported (manual) | none | `channels.update` ignores `brandingSettings.channel.title` and says to update the title in YouTube Studio. |
-| handle | unsupported | unsupported (manual) | none | `channels.update` writable fields have no handle; the channel handle must be changed in YouTube Studio. |
-| bio (channel description) | supported | supported (implemented adapter) | Any one of `youtube.force-ssl`, `youtube`, `youtubepartner` | `channels.update` writes `brandingSettings.channel.description` (maximum 1,000 characters). It overwrites all writable `brandingSettings.channel` fields, so PeakCut preserves the current channel values and changes only the description. |
-| avatar / profile picture | not verified | unsupported (manual) | none | The `channels.update` writable-field list does not document an avatar/profile-picture write field. |
-| banner / cover | supported | supported (implemented adapter) | Upload: one of `youtube.upload`, `youtube`, `youtube.force-ssl`. Set on channel: one of `youtube.force-ssl`, `youtube`, `youtubepartner` | `channelBanners.insert` uploads an image (16:9, at least 2048x1152, recommended 2560x1440, max 6 MB, JPEG/PNG) and returns a URL; `channels.update` sets `brandingSettings.image.bannerExternalUrl`. A request with only `brandingSettings.image` returns HTTP 400, so PeakCut preserves the channel fields too. |
+| Field | Official API status | PeakCut status | Required OAuth scope | Evidence from the reviewed docs | Evidence URL |
+| --- | --- | --- | --- | --- | --- |
+| display_name (channel title) | unsupported | unsupported (manual) | none | `channels.update` ignores `brandingSettings.channel.title` and says to update the title in YouTube Studio. | https://developers.google.com/youtube/data/reference/rest/v3/channels |
+| handle | unsupported | unsupported (manual) | none | `channels.update` writable fields have no handle; the channel handle must be changed in YouTube Studio. | https://developers.google.com/youtube/data/reference/rest/v3/channels/update |
+| bio (channel description) | supported | supported (implemented adapter) | Any one of `youtube.force-ssl`, `youtube`, `youtubepartner` | `channels.update` writes `brandingSettings.channel.description` (maximum 1,000 characters). It overwrites all writable `brandingSettings.channel` fields, so PeakCut preserves the current channel values and changes only the description. | https://developers.google.com/youtube/data/reference/rest/v3/channels/update |
+| avatar / profile picture | not_verified | unsupported (manual) | none | The `channels.update` writable-field list does not document an avatar/profile-picture write field. | https://developers.google.com/youtube/data/reference/rest/v3/channels/update |
+| banner / cover | supported | supported (implemented adapter) | Upload: one of `youtube.upload`, `youtube`, `youtube.force-ssl`. Set on channel: one of `youtube.force-ssl`, `youtube`, `youtubepartner` | `channelBanners.insert` uploads an image (16:9, at least 2048x1152, recommended 2560x1440, max 6 MB, JPEG/PNG) and returns a URL; `channels.update` sets `brandingSettings.image.bannerExternalUrl`. A request with only `brandingSettings.image` returns HTTP 400, so PeakCut preserves the channel fields too. | https://developers.google.com/youtube/v3/docs/channelBanners/insert |
 
 Normal PeakCut YouTube Connect still asks only for `https://www.googleapis.com/auth/youtube.upload` and `https://www.googleapis.com/auth/youtube.readonly` (`accounts.YT_SCOPES`). It does not add profile-edit permission automatically. A separate, explicit opt-in reauthorization route `/oauth/youtube/start?profile=1` requests `https://www.googleapis.com/auth/youtube.force-ssl`; the owner must choose it. The server owner must also enable YouTube Data API v3 and add that scope to the Google OAuth app/consent screen. If the saved sign-in lacks the scope, the preview and apply are blocked and show reauthorization steps.
 
@@ -41,15 +41,15 @@ Sources reviewed:
 - `/me` reference: https://developers.facebook.com/docs/instagram-platform/reference/me
 - Instagram API with Instagram Login: https://developers.facebook.com/docs/instagram-platform/instagram-api-with-instagram-login
 
-| Field | Official API status | PeakCut status | Evidence from the reviewed docs |
-| --- | --- | --- | --- |
-| display_name | unsupported | unsupported (manual) | The IG User reference documents `name` as a returned profile field; no profile-update write operation was found in the reviewed reference. |
-| handle (username) | unsupported | unsupported (manual) | The `/me` reference documents `GET /me` and says creating is not supported; no username write was found. |
-| bio | unsupported | unsupported (manual) | The IG User reference lists `biography` as a returned field; no write endpoint is documented. |
-| avatar / profile picture | unsupported | unsupported (manual) | The IG User reference returns `profile_picture_url`; no profile-picture update operation was found. |
-| banner / cover | unsupported | unsupported (manual) | No banner/cover update field or endpoint was found in the reviewed IG User reference. |
+Current PeakCut Instagram permissions are `instagram_business_basic,instagram_business_content_publish`. No profile-edit permission exists in the reviewed API. Manual setup in the Instagram app: edit the profile name, username, bio and profile picture by hand. PeakCut does not use browser automation, unofficial APIs or password login.
 
-Current PeakCut Instagram permissions are `instagram_business_basic,instagram_business_content_publish`; no profile-edit permission exists in the reviewed API. Manual setup in the Instagram app: edit the profile name, username, bio and profile picture by hand. PeakCut does not use browser automation, unofficial APIs or password login.
+| Field | Official API status | PeakCut status | OAuth scope | Evidence from the reviewed docs | Evidence URL |
+| --- | --- | --- | --- | --- | --- |
+| display_name | unsupported | unsupported (manual) | none (profile is read-only with `instagram_business_basic`) | The IG User reference documents `name` as a returned profile field; no profile-update write operation was found in the reviewed reference. | https://developers.facebook.com/documentation/instagram-platform/instagram-graph-api/reference/ig-user |
+| handle (username) | unsupported | unsupported (manual) | none (profile is read-only with `instagram_business_basic`) | The `/me` reference documents `GET /me` and says creating is not supported; no username write was found. | https://developers.facebook.com/docs/instagram-platform/reference/me |
+| bio | unsupported | unsupported (manual) | none (profile is read-only with `instagram_business_basic`) | The IG User reference lists `biography` as a returned field; no write endpoint is documented. | https://developers.facebook.com/documentation/instagram-platform/instagram-graph-api/reference/ig-user |
+| avatar / profile picture | unsupported | unsupported (manual) | none (profile is read-only with `instagram_business_basic`) | The IG User reference returns `profile_picture_url`; no profile-picture update operation was found. | https://developers.facebook.com/documentation/instagram-platform/instagram-graph-api/reference/ig-user |
+| banner / cover | unsupported | unsupported (manual) | none | No banner/cover update field or endpoint was found in the reviewed IG User reference. | https://developers.facebook.com/documentation/instagram-platform/instagram-graph-api/reference/ig-user |
 
 ## TikTok API v2
 
@@ -59,19 +59,23 @@ Sources reviewed:
 - Scopes reference: https://developers.tiktok.com/docs/en/tiktok-api-scopes
 - User-info scope migration: https://developers.tiktok.com/bulletin/user-info-scope-migration
 
-| Field | Official API status | PeakCut status | Evidence from the reviewed docs |
-| --- | --- | --- | --- |
-| display_name | unsupported | unsupported (manual) | `GET /v2/user/info/` returns `display_name` under `user.info.basic`; no documented profile update endpoint was found. |
-| handle (username) | unsupported | unsupported (manual) | `GET /v2/user/info/` returns `username` under `user.info.profile`; no documented profile update endpoint was found. |
-| bio | unsupported | unsupported (manual) | `GET /v2/user/info/` returns `bio_description` under `user.info.profile`; no documented profile update endpoint was found. |
-| avatar / profile picture | unsupported | unsupported (manual) | `GET /v2/user/info/` returns avatar URL fields under `user.info.basic`; no documented avatar write endpoint was found. |
-| banner / cover | unsupported | unsupported (manual) | No banner/cover profile field or update endpoint was found in the reviewed user/info reference. |
-
 Current PeakCut TikTok permission is `user.info.basic,video.publish`; the reviewed user-info scopes are read-only. Manual setup in the TikTok app: edit the profile name, username, bio and profile picture by hand. PeakCut does not use browser automation, unofficial APIs or password login.
+
+| Field | Official API status | PeakCut status | OAuth scope | Evidence from the reviewed docs | Evidence URL |
+| --- | --- | --- | --- | --- | --- |
+| display_name | unsupported | unsupported (manual) | none (profile is read-only with `user.info.basic`) | `GET /v2/user/info/` returns `display_name` under `user.info.basic`; no documented profile update endpoint was found. | https://developers.tiktok.com/docs/en/tiktok-api-v2-get-user-info |
+| handle (username) | unsupported | unsupported (manual) | none (profile is read-only with `user.info.profile`) | `GET /v2/user/info/` returns `username` under `user.info.profile`; no documented profile update endpoint was found. | https://developers.tiktok.com/docs/en/tiktok-api-v2-get-user-info |
+| bio | unsupported | unsupported (manual) | none (profile is read-only with `user.info.profile`) | `GET /v2/user/info/` returns `bio_description` under `user.info.profile`; no documented profile update endpoint was found. | https://developers.tiktok.com/docs/en/tiktok-api-v2-get-user-info |
+| avatar / profile picture | unsupported | unsupported (manual) | none (profile is read-only with `user.info.basic`) | `GET /v2/user/info/` returns avatar URL fields under `user.info.basic`; no documented avatar write endpoint was found. | https://developers.tiktok.com/docs/en/tiktok-api-v2-get-user-info |
+| banner / cover | unsupported | unsupported (manual) | none | No banner/cover profile field or update endpoint was found in the reviewed user/info reference. | https://developers.tiktok.com/docs/en/tiktok-api-v2-get-user-info |
 
 ## Unknown platforms
 
-For any platform other than YouTube, Instagram or TikTok, all fields are `not verified` with the evidence text "platform not verified in PeakCut" and no URL. PeakCut shows the same manual checklist and never guesses.
+For any platform other than YouTube, Instagram or TikTok, all fields are `not_verified` with the evidence text "platform not verified in PeakCut" and no URL. PeakCut shows the same manual checklist and never guesses.
+
+## Manual fallback steps
+
+Every kit returns copy-ready text and a per-field checklist. A field that is `unsupported` or `not_verified` keeps `manual_setup_required`: copy the display name, handle, bio, CTA and hashtags from the kit preview, use the generated avatar and banner preview files from the kit assets where the platform allows, and change the field by hand in the platform's own app or studio. PeakCut does not mark the profile as fully applied and sends nothing to the platform for manual fields.
 
 ## What `apply` means
 

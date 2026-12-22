@@ -3100,10 +3100,56 @@ def list_accounts():
     return accounts.list_accounts()
 
 
+@app.get("/api/accounts/connect/{pid}")
+def pending_account(pid: str):
+    try:
+        return accounts.pending_public(pid)
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+    except ValueError as e:
+        raise HTTPException(410, str(e))
+
+
+@app.post("/api/accounts/connect/confirm")
+def confirm_pending_account(body: dict = Body(...)):
+    try:
+        return accounts.pending_confirm(str(body.get("pending_id") or ""), body.get("account_ids") or body.get("accounts") or [])
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/api/accounts/connect/cancel")
+def cancel_pending_account(body: dict = Body(...)):
+    return accounts.pending_cancel(str(body.get("pending_id") or ""))
+
+
+@app.put("/api/accounts/{aid}/limits")
+def put_account_limits(aid: str, body: dict = Body(...)):
+    try:
+        return accounts.set_limits(aid, daily_cap=body.get("daily_cap"), min_gap_min=body.get("min_gap_min"))
+    except LookupError:
+        raise HTTPException(404, "That account is not connected.")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.put("/api/accounts/{aid}/eligibility")
+def put_account_eligibility(aid: str, body: dict = Body(...)):
+    try:
+        return accounts.set_campaign_eligibility(aid, body.get("campaigns") if "campaigns" in body else body.get("allowlist") or [])
+    except LookupError:
+        raise HTTPException(404, "That account is not connected.")
+
+
 @app.delete("/api/accounts/{aid}")
-def remove_account(aid: str):
-    accounts.remove(aid)
-    return {"ok": True}
+def remove_account(aid: str, revoke: int = 0):
+    try:
+        return accounts.disconnect(aid, revoke=bool(revoke))
+    except LookupError:
+        return {"ok": True, "id": aid, "disconnected": False}
+
 
 
 # ---------------------------------------------------------------- agents (Phase 2: a controlled door)
@@ -3665,7 +3711,7 @@ def _back(**q):
 
 
 @app.get("/oauth/{platform}/start")
-def connect_start(request: Request, platform: str, profile: int = 0):
+def connect_start(request: Request, platform: str, profile: int = 0, login_hint: str = ""):
     if platform not in accounts.PLATFORM_NAMES:
         raise HTTPException(404)
     if not accounts.app_open(platform) and not getattr(_me(request), "is_admin", False):
@@ -3673,7 +3719,7 @@ def connect_start(request: Request, platform: str, profile: int = 0):
     if profile and platform != "youtube":
         raise HTTPException(404)
     try:
-        return RedirectResponse(accounts.connect_url(platform, profile=bool(profile)), 303)
+        return RedirectResponse(accounts.connect_url(platform, profile=bool(profile), login_hint=login_hint), 303)
     except ValueError as e:
         return _back(connect_error=str(e))
 
@@ -3689,6 +3735,10 @@ def connect_callback(platform: str, code: str = "", state: str = "", error: str 
         return _back(connect_error=f"{name} was not connected: {why[:160]}.")
     try:
         _throttle("connect:" + ctx.uid(), 30, 600)
+        if platform == "youtube":
+            # Google/YouTube waits for explicit confirmation of the identity and channel(s) before saving anything.
+            pending = accounts.connect_prepare_youtube(code, state)
+            return _back(connect_review=pending["pending_id"])
         acc = accounts.connect_finish(platform, code, state)
     except HTTPException:
         raise

@@ -498,7 +498,7 @@ caps = r.json()["capabilities"]["platforms"]
 check("API list includes YouTube supported fields and other platforms unsupported/not verified",
       (r.status_code, caps["youtube"]["profile_edit"], caps["instagram"]["profile_edit"],
        caps["tiktok"]["profile_edit"], caps["unknown"]["profile_edit"]),
-      (200, "supported", "unsupported", "unsupported", "not verified"))
+      (200, "supported", "unsupported", "unsupported", "not_verified"))
 r = cl.post("/api/brand-kits", json={"campaign_key": KEY, "platform": "tiktok"}, headers=H)
 check("API platform field controls the campaign platform check",
       (r.status_code, [c["field"] for c in r.json().get("kit", {}).get("validation", {}).get("conflicts", [])]),
@@ -561,13 +561,13 @@ check("capability matrix records per-field status and official evidence URLs",
        player["youtube"]["fields"]["bio"]["peakcut_status"], player["youtube"]["fields"]["banner"]["status"],
        all(v.get("url", "").startswith("https://") for p in ("youtube", "instagram", "tiktok") for v in player[p]["fields"].values()),
        player["unknown"]["fields"]["bio"]["status"]),
-      ("unsupported", "supported", "supported", "supported", True, "not verified"))
+      ("unsupported", "supported", "supported", "supported", True, "not_verified"))
 check("manual checklist covers profile fields with platform status and evidence",
       ([(x["field"], x["status"], x["peakcut_status"]) for x in api_applied["manual_checklist"]],
        "Display name: API Brand" in api_applied["profile_text"], api_applied["profile_text"].find("Bio:") >= 0,
        all(x.get("evidence") for x in api_applied["manual_checklist"])),
       ([("display_name", "unsupported", "unsupported"), ("handle", "unsupported", "unsupported"),
-        ("bio", "supported", "supported"), ("avatar", "not verified", "unsupported"), ("banner", "supported", "supported")], True, True, True))
+        ("bio", "supported", "supported"), ("avatar", "not_verified", "unsupported"), ("banner", "supported", "supported")], True, True, True))
 check("assets are passed into clip settings only after apply",
       ("assets" not in (kit["clip_settings"] or {}), len(applied["clip_settings"].get("assets") or {})), (True, 6))
 check("manual steps say the generated file is a preview, not an API profile change",
