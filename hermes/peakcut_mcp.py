@@ -430,5 +430,55 @@ def peakcut_autonomy_report() -> dict:
     return _call("autonomy_report", {})
 
 
+@mcp.tool()
+def peakcut_accounts() -> dict:
+    """Connected owner accounts with platform, connection status, campaign eligibility and blocker. Read only; "
+    "PeakCut creates no accounts."""
+    return _call("accounts_list", {})
+
+
+@mcp.tool()
+def peakcut_campaign_rules(campaign_key: str) -> dict:
+    """The complete saved campaign rules, version and hash, with each field's status, source and open required "
+    "problems. Read only; unknown rules stay unknown and are never guessed."""
+    return _call("campaign_rules_get", {"campaign_key": campaign_key})
+
+
+@mcp.tool()
+def peakcut_supervisor_preflight() -> dict:
+    """Hermes preflight before a supervised run: runtime, publish mode, accounts, approvals, runs, queue and "
+    "campaign freshness, with blockers and warnings. Read only; it changes nothing and cannot start or publish."""
+    return _call("supervisor_preflight", {})
+
+
+@mcp.tool()
+def peakcut_supervisor_decisions(run_id: str = "", limit: int = 50) -> dict:
+    """Saved Hermes planner decisions, newest first, with evidence, rule version, accounts, planned actions, "
+    "blockers and actor. Read only."""
+    return _call("supervisor_decisions", {"run_id": run_id, "limit": limit} if run_id else {"limit": limit})
+
+
+@mcp.tool()
+def peakcut_supervisor_record_decision(run_id: str = "", decision: str = "", campaign_id: str = "",
+                                       rule_version: str = "", account_ids: list[str] | None = None,
+                                       planned_actions: list[str] | None = None,
+                                       evidence_refs: list[str] | None = None,
+                                       confidence_or_reason: str = "",
+                                       blockers: list[str] | None = None) -> dict:
+    """Save one machine-readable Hermes decision (proceed, skip, needs_owner, pause or stop) with its evidence, "
+    "rule version, accounts, planned actions and blockers. Audit only: it approves nothing, changes no policy or "
+    "gate and does not run tools."""
+    args = {"decision": decision}
+    for name, value in (("run_id", run_id), ("campaign_id", campaign_id), ("rule_version", rule_version),
+                        ("confidence_or_reason", confidence_or_reason)):
+        if value:
+            args[name] = value
+    for name, value in (("account_ids", account_ids), ("planned_actions", planned_actions),
+                        ("evidence_refs", evidence_refs), ("blockers", blockers)):
+        if value:
+            args[name] = list(value)
+    return _call("supervisor_decision_record", args)
+
+
 if __name__ == "__main__":
     mcp.run()

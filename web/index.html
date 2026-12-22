@@ -7859,7 +7859,7 @@ function agAnalytics(g) {
 }
 function agTokens(g) {
   if (!g.tokens) return `<div class="card"><p class="help">Loading…</p></div>`;
-  const plain = {read: "Look at status, videos, campaigns, approvals and analytics. Changes nothing.", "jobs:write": "Start and stop videos, ask for approval, and queue approved posts.", "runs:write": "Start, pause, resume and stop in-app runs. It cannot approve a start or a clip."};
+  const plain = {read: "Look at status, videos, campaigns, approvals and analytics. Changes nothing.", "jobs:write": "Start and stop videos, ask for approval, and queue approved posts.", "runs:write": "Start, pause, resume and stop in-app runs. It cannot approve a start or a clip.", "supervisor:write": "Save Hermes planner decisions as audit notes. It approves nothing and changes no policy or gate."};
   const newTok = g.newToken ? `<div class="ag-token"><b>New token (shown once)</b><code>${esc(g.newToken)}</code>
     <div class="ag-acts"><button class="btn sm" data-act="copytext" data-t="${esc(g.newToken)}">${ic("copy")}Copy</button><button class="btn sm ghost" data-act="agtokhide">Hide</button></div>
     <p class="help">Keep this token now. Cut it by Ai With Atif does not keep it and cannot show it again.</p></div>` : "";

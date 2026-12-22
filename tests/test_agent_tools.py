@@ -50,7 +50,7 @@ check("the token is shown once", c.get("/api/agents/tokens").text.find(read_toke
 listed = c.get("/api/agents/tokens").json()
 check("it is listed with its last four characters", (len(listed["tokens"]), listed["tokens"][0]["hint"]),
       (1, read_token[-4:]))
-check("the permissions are listed", listed["permissions"], ["read", "jobs:write", "runs:write"])
+check("the permissions are listed", listed["permissions"], ["read", "jobs:write", "runs:write", "supervisor:write"])
 check("a permission nobody offers is refused",
       c.post("/api/agents/tokens", json={"scopes": ["delete:everything"]}, headers=ORIGIN).status_code, 400)
 

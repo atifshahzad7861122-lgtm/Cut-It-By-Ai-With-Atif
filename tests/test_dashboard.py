@@ -62,7 +62,8 @@ check("the page gets the tool list to show what agents may do",
       listed["catalogue"], lambda rows: len(rows) >= 26 and all("summary" in x and "permission" in x for x in rows))
 check("the page lists the run control tools and their permission",
       (listed["permissions"], sorted(t["name"] for t in listed["catalogue"] if t["permission"] == "runs:write")),
-      (["read", "jobs:write", "runs:write"], ["run_pause", "run_resume", "run_start", "run_stop"]))
+      (["read", "jobs:write", "runs:write", "supervisor:write"],
+       ["run_pause", "run_resume", "run_start", "run_stop"]))
 check("no offered tool lets an agent approve or delete",
       [t["name"] for t in listed["catalogue"] if "approve" in t["name"] or "delete" in t["name"]], [])
 check("each tool says whether it changes something",

@@ -29,7 +29,7 @@ from fastapi import HTTPException
 from . import ctx, db, opslog
 
 PATH = "/api/agent/v1/"                 # everything under this address is for agents; nothing else is
-SCOPES = ("read", "jobs:write", "runs:write")         # what a token may be given
+SCOPES = ("read", "jobs:write", "runs:write", "supervisor:write")    # what a token may be given
 _KEEP_RESULT = 20000                    # an answer longer than this is cut in the record, not in the reply
 _lock = threading.Lock()                # one call per idempotency key, even when two arrive together
 
@@ -409,6 +409,38 @@ def _autonomy_report(args):
             "campaigns": len(rep.get("campaigns") or []), "clips": len(rep.get("clips") or [])}
 
 
+def _accounts_list(args):
+    from . import autonomy
+    return autonomy.account_summary()
+
+
+def _campaign_rules_get(args):
+    from . import campaign_rules
+    return campaign_rules.summary(args["campaign_key"])
+
+
+def _supervisor_preflight(args):
+    from . import supervisor
+    return supervisor.preflight()
+
+
+def _supervisor_decisions(args):
+    from . import supervisor
+    return supervisor.decisions(limit=args.get("limit") or 50, run_id=args.get("run_id") or "")
+
+
+def _supervisor_decision_record(args):
+    from . import supervisor
+    who = current()
+    return supervisor.record_decision({
+        "run_id": args.get("run_id") or "", "decision": args.get("decision") or "",
+        "campaign_id": args.get("campaign_id") or "", "rule_version": args.get("rule_version") or "",
+        "account_ids": args.get("account_ids") or "", "planned_actions": args.get("planned_actions") or "",
+        "evidence_refs": args.get("evidence_refs") or "",
+        "confidence_or_reason": args.get("confidence_or_reason") or "",
+        "blockers": args.get("blockers") or ""}, actor=f"{who.get('label', '')} ({who.get('id', '')})")
+
+
 def _runs_list(args):
     from . import agentloop
     try:
@@ -670,6 +702,38 @@ TOOLS = {
     "autonomy_report": {"scope": "read", "write": False, "args": {}, "run": _autonomy_report,
                          "summary": "Today's safe daily report summary and sheet names. Unknown numbers stay blank. "
                                     "Read only; it exports no secrets or tokens."},
+    "accounts_list": {"scope": "read", "write": False, "args": {}, "run": _accounts_list,
+                      "summary": "Connected owner accounts with platform, connection status, campaign eligibility "
+                                 "and blocker. Read only; PeakCut creates no accounts."},
+    "campaign_rules_get": {"scope": "read", "write": False,
+                           "args": {"campaign_key": "a campaign's saved key"},
+                           "required": ["campaign_key"], "run": _campaign_rules_get,
+                           "summary": "The complete saved campaign rules, version and hash, with each field's "
+                                      "status, source and open required problems. Read only; unknown rules stay unknown."},
+    "supervisor_preflight": {"scope": "read", "write": False, "args": {}, "run": _supervisor_preflight,
+                             "summary": "Hermes preflight before a supervised run: runtime, publish mode, accounts, "
+                                        "approvals, runs, queue and campaign freshness, with blockers and warnings. "
+                                        "Read only; it changes nothing and cannot start or publish."},
+    "supervisor_decisions": {"scope": "read", "write": False,
+                             "args": {"run_id": "only decisions for this run (optional)",
+                                      "limit": "how many decisions, 1 to 200 (50)"},
+                             "run": _supervisor_decisions,
+                             "summary": "Saved Hermes planner decisions, newest first, with evidence, rule version, "
+                                        "accounts, planned actions, blockers and actor. Read only."},
+    "supervisor_decision_record": {"scope": "supervisor:write", "write": True,
+                                  "args": {"run_id": "the durable run id (optional before a run starts)",
+                                           "decision": "proceed, skip, needs_owner, pause or stop",
+                                           "campaign_id": "the campaign key or id (optional)",
+                                           "rule_version": "the campaign rule version checked (optional)",
+                                           "account_ids": "comma list or JSON list of account ids (optional)",
+                                           "planned_actions": "comma list or JSON list of planned tools (optional)",
+                                           "evidence_refs": "comma list or JSON list of evidence sources (optional)",
+                                           "confidence_or_reason": "short reason for the decision (optional)",
+                                           "blockers": "comma list or JSON list of blockers (optional)"},
+                                  "required": ["decision"], "run": _supervisor_decision_record,
+                                  "lists": ["account_ids", "planned_actions", "evidence_refs", "blockers"],
+                                  "summary": "Save one machine-readable Hermes decision as an audit record. It "
+                                             "approves nothing, changes no policy or gate and does not run tools."},
 }
 
 
@@ -719,6 +783,11 @@ def _clean(name: str, args, spec) -> dict:
         raise Refused(f"{name} does not take '{extra[0]}'. It takes: {', '.join(known) or 'nothing'}.")
     out = {}
     for k, v in args.items():
+        if isinstance(v, (list, tuple)) and k in spec.get("lists", []):
+            if any(isinstance(x, (dict, list, tuple)) or x is None for x in v):
+                raise Refused(f"'{k}' must be a list of plain words.")
+            out[k] = json.dumps([str(x).strip() for x in v], ensure_ascii=False)[:4000]
+            continue
         if isinstance(v, bool) or not isinstance(v, (str, int, float)):
             raise Refused(f"'{k}' must be text.")
         out[k] = str(v).strip()[:1200 if k == "more" else 500]

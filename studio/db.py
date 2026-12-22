@@ -334,6 +334,24 @@ agent_steps = sa.Table(                                                    # sav
 )
 
 
+supervisor_decisions = sa.Table(                                           # Hermes planner decisions, audit only
+    "supervisor_decisions", meta,
+    sa.Column("id", sa.String(32), primary_key=True),
+    sa.Column("user_id", sa.String(40), sa.ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True),
+    sa.Column("run_id", sa.String(48), nullable=False, server_default=""),
+    sa.Column("decision", sa.String(20), nullable=False),                    # proceed | skip | needs_owner | pause | stop
+    sa.Column("campaign_id", sa.String(120), nullable=False, server_default=""),
+    sa.Column("rule_version", sa.String(40), nullable=False, server_default=""),
+    sa.Column("account_ids", sa.Text, nullable=False, server_default="[]"),
+    sa.Column("planned_actions", sa.Text, nullable=False, server_default="[]"),
+    sa.Column("evidence_refs", sa.Text, nullable=False, server_default="[]"),
+    sa.Column("reason", sa.String(600), nullable=False, server_default=""),
+    sa.Column("blockers", sa.Text, nullable=False, server_default="[]"),
+    sa.Column("actor", sa.String(120), nullable=False, server_default=""),
+    sa.Column("created_at", sa.Float, nullable=False, index=True),
+)
+
+
 workflow_runs = sa.Table(                                                 # one campaign or processing run, restart-safe
     "workflow_runs", meta,
     sa.Column("id", sa.String(48), primary_key=True),                       # run_id

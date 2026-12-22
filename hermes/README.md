@@ -54,13 +54,18 @@ installed here, in PeakCut's own folder, but in its **own** Python environment. 
 | `peakcut_run_pause` | Pause an in-app agent run; a running run pauses after its current step | runs:write |
 | `peakcut_run_resume` | Continue a paused in-app agent run from its saved place | runs:write |
 | `peakcut_run_stop` | Stop an in-app agent run (waiting or paused at once, running between stages) | runs:write |
+| `peakcut_accounts` | Connected owner accounts with platform, connection status, campaign eligibility and blocker | read |
+| `peakcut_campaign_rules` | Complete saved campaign rules, version and hash, with each field's status, source and open required problems | read |
+| `peakcut_supervisor_preflight` | Hermes preflight: runtime, publish mode, accounts, approvals, runs, queue and campaign freshness | read |
+| `peakcut_supervisor_decisions` | Saved Hermes planner decisions, newest first, with evidence, rule version and actor | read |
+| `peakcut_supervisor_record_decision` | Save one machine-readable Hermes decision as an audit record (it approves nothing) | supervisor:write |
 
 Each tool is one call to PeakCut's own agent door (`POST /api/agent/v1/call` on `http://127.0.0.1:8765`).
 That door, not this file, decides what is possible:
 
 - An **agent token** is the whole identity. It belongs to one account and carries its own permissions
-  (`read`, `jobs:write` and/or `runs:write`). A token without `runs:write` cannot start, pause, resume or stop
-  an in-app run.
+  (`read`, `jobs:write`, `runs:write` and/or `supervisor:write`). A token without `runs:write` cannot start, pause,
+  resume or stop an in-app run. A token without `supervisor:write` cannot save a planner decision.
 - PeakCut **writes down every call**: which tool, which arguments, how long it took, what came back. The
   owner can read that list at `GET /api/agents/runs`.
 - A call may carry an **idempotency key**. The same key twice does the work once, so a retried request never
@@ -75,7 +80,7 @@ That door, not this file, decides what is possible:
 In PeakCut's folder:
 
 ```bat
-python tools\agent_token.py new "Hermes" read jobs:write runs:write
+python tools\agent_token.py new "Hermes" read jobs:write runs:write supervisor:write
 ```
 
 An older token with only `read jobs:write` keeps working for its old tools, but its run-control calls are refused
@@ -171,12 +176,19 @@ mcp_servers:
 `PEAKCUT_AGENT_TOKEN` comes from `hermes/home/.env`, which Hermes loads into its own environment; the bridge
 inherits it.
 
+## Supervisor role and daily cycle
+
+See `docs/implementation/HERMES_SUPERVISOR.md` for the gap report, tool inventory, cron setup and runbook. The
+self-contained daily prompt is `hermes/supervisor_prompt.md`. Hermes Gateway is not running on this machine, so
+no cron job fires yet; start or install the gateway first and test one manual chat cycle.
+
 ## Limits and safety
 
 - **No token, no tools.** PeakCut refuses every call without a working token, whatever server it is.
 - **PeakCut must be running** before Hermes uses the tools. If it is not, the tools say so in plain words.
 - The token decides everything. A token with only `read` cannot start, stop or retry a video. A token without
-  `runs:write` cannot start, pause, resume or stop an in-app run. No token can approve a start or a clip.
+  `runs:write` cannot start, pause, resume or stop an in-app run. A token without `supervisor:write` cannot save a
+  planner decision. No token can approve a start or a clip.
 - **Hermes pins `mcp==1.26.0`.** Do not install a newer `mcp` in `hermes/.venv`: Hermes reads
   `CallToolResult.isError`, and `mcp` 2.x renamed it, so every tool call fails with an `AttributeError`.
   `hermes/peakcut_mcp.py` imports `FastMCP` on 1.x and falls back to `MCPServer` on 2.x.

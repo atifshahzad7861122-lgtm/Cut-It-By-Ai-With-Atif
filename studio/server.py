@@ -3449,6 +3449,30 @@ def operations_patrol():
         raise HTTPException(503, "Couldn't run the patrol just now: " + safe.friendly(e, 200))
 
 
+@app.get("/api/supervisor/preflight")
+def supervisor_preflight_get():
+    """Read-only Hermes preflight: health, publish mode, accounts, approvals, runs, queue and campaign freshness."""
+    _throttle("suppre:" + ctx.uid(), 60, 60)
+    try:
+        from . import supervisor
+        return supervisor.preflight(user=ctx.uid())
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(503, "Couldn't run the supervisor preflight just now: " + safe.friendly(e, 200))
+
+
+@app.get("/api/supervisor/decisions")
+def supervisor_decisions_get(run_id: str = "", limit: int = 50):
+    """Saved Hermes planner decisions for the owner to audit. They approve nothing."""
+    _throttle("supdec:" + ctx.uid(), 60, 60)
+    try:
+        from . import supervisor
+        return supervisor.decisions(limit=limit, run_id=run_id, user=ctx.uid())
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(503, "Couldn't load supervisor decisions just now: " + safe.friendly(e, 200))
+
+
 @app.get("/api/agent-overview")
 def agent_overview():
     """One read for the agent Overview screen: pipeline counts, services and the queue to watch."""

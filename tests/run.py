@@ -167,6 +167,8 @@ def main() -> int:
                  ["tests/test_production_hardening.py"]),
                 ("bounded autonomy: discovery, rules, scoring, publish gate, Drive media, Excel report and learning",
                  ["tests/test_autonomy.py"]),
+                ("Hermes supervisor: preflight, decision audit, account and rules reads, scope limits",
+                 ["tests/test_supervisor.py"]),
                 ("Pacific time on Windows, daylight saving included", ["tests/test_tz_windows.py"]),
                 ("post queue: change schedule and keep the right order", ["tests/test_post_schedule.py"]),
                 ("multi-stream studio watching and clipping", ["tests/test_multistream.py"]),

@@ -177,11 +177,11 @@ eng = sa.create_engine("sqlite:///" + str(mig_path).replace("\\", "/"))
 with eng.begin() as c:
     c.execute(sa.text("CREATE TABLE approvals (id VARCHAR(24) PRIMARY KEY)"))
     c.execute(sa.text("CREATE TABLE agent_steps (id INTEGER PRIMARY KEY)"))
-check("migrations start pending", [m["applied"] for m in migrations.status(eng)], [False, False, False, False, False])
+check("migrations start pending", [m["applied"] for m in migrations.status(eng)], [False, False, False, False, False, False])
 applied = migrations.run(eng)
-check("all five additive migrations apply once", applied,
+check("all six additive migrations apply once", applied,
       ["0001_agent_steps_video", "0002_workflow_tables", "0003_approval_artifact_fields",
-       "0004_approval_rules_binding", "0005_autonomy_and_learning"])
+       "0004_approval_rules_binding", "0005_autonomy_and_learning", "0006_supervisor_decisions"])
 with eng.connect() as c:
     cols = {x["name"] for x in sa.inspect(c).get_columns("approvals")}
     step_cols = {x["name"] for x in sa.inspect(c).get_columns("agent_steps")}
@@ -190,9 +190,10 @@ check("approval artifact columns are added without dropping approvals",
       {"id", "artifact_id", "artifact_hash", "artifact_version", "expires_at", "rules_version",
        "rules_hash"} <= cols, True)
 check("agent_steps video column is added", "video" in step_cols, True)
-check("workflow and autonomy tables are added", {"workflow_runs", "workflow_artifacts", "workflow_events",
-                                               "publish_attempts", "idempotency_keys", "autonomy_runs",
-                                               "learning_history"} <= tables, True)
+check("workflow, autonomy and supervisor tables are added", {"workflow_runs", "workflow_artifacts",
+                                                              "workflow_events", "publish_attempts",
+                                                              "idempotency_keys", "autonomy_runs",
+                                                              "learning_history", "supervisor_decisions"} <= tables, True)
 check("running migrations again changes nothing", migrations.run(eng), [])
 check("status shows every migration applied", all(m["applied"] for m in migrations.status(eng)), True)
 check("one migration can be reversed", migrations.down(eng, "0004_approval_rules_binding"), True)
@@ -205,11 +206,11 @@ check("reversing the same migration twice says it was not applied",
       migrations.down(eng, "0004_approval_rules_binding"), False)
 check("up applies the reversed migration again", migrations.run(eng), ["0004_approval_rules_binding"])
 check("down_all reverses applied migrations newest first", migrations.down_all(eng),
-      ["0005_autonomy_and_learning", "0004_approval_rules_binding", "0003_approval_artifact_fields",
-       "0002_workflow_tables", "0001_agent_steps_video"])
+      ["0006_supervisor_decisions", "0005_autonomy_and_learning", "0004_approval_rules_binding",
+       "0003_approval_artifact_fields", "0002_workflow_tables", "0001_agent_steps_video"])
 check("up after down_all restores everything", migrations.run(eng),
       ["0001_agent_steps_video", "0002_workflow_tables", "0003_approval_artifact_fields",
-       "0004_approval_rules_binding", "0005_autonomy_and_learning"])
+       "0004_approval_rules_binding", "0005_autonomy_and_learning", "0006_supervisor_decisions"])
 eng.dispose()
 
 # ---------------------------------------------------------------- workflow state machine, CAS and provenance

@@ -1,6 +1,6 @@
 """Create, list or turn off an agent token from the command line.
 
-    python tools/agent_token.py new "Hermes" read jobs:write runs:write
+    python tools/agent_token.py new "Hermes" read jobs:write runs:write supervisor:write
     python tools/agent_token.py list
     python tools/agent_token.py off <token id>
 

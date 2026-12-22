@@ -60,14 +60,15 @@ stage attempt:
 
 ## Hermes supervisor
 
-Hermes (`hermes/.venv`) starts `hermes/peakcut_mcp.py` as an MCP server. The bridge exposes 37 tools (28 in
-Phase 1, 29 after Phase 2, 30 after Phase 3, 32 after Phase 4, 37 after Phases 5 and 6); every call goes to
-PeakCut's agent door, which decides permissions and writes the call log. New tools in Phase 1: `peakcut_runs`,
+Hermes (`hermes/.venv`) starts `hermes/peakcut_mcp.py` as an MCP server. The bridge exposes 46 tools (37 after Phases 5 and 6, then multi-account additions and this supervisor
+change); every call goes to PeakCut's agent door, which decides permissions and writes the call log. New tools in Phase 1: `peakcut_runs`,
 `peakcut_run`, `peakcut_run_start`, `peakcut_run_pause`, `peakcut_run_resume`, `peakcut_run_stop`. Phase 2 added
 `peakcut_campaigns_changes`; Phase 3 added `peakcut_sources_discover`; Phase 4 added
 `peakcut_branding_profile` and `peakcut_branding_check`; Phase 5 added `peakcut_publish_intel` and
 `peakcut_learning`; Phase 6 added `peakcut_revenue`, `peakcut_operations` and `peakcut_operations_plan`. Hermes
-cannot approve a start, approve a clip, edit branding, import revenue, run patrol or edit a policy.
+cannot approve a start, approve a clip, edit branding, import revenue, run patrol or edit a policy. The Hermes
+supervisor adds a read-only preflight and a durable decision audit (`supervisor_decisions`, migration `0006`);
+the cron/runbook is in `HERMES_SUPERVISOR.md`.
 
 ## Data stores
 

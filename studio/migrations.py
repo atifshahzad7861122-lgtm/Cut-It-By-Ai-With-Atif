@@ -96,6 +96,15 @@ def d0005_autonomy_and_learning(conn):
         _drop_column(conn, "drive_files", col)
 
 
+def m0006_supervisor_decisions(conn):
+    from . import db
+    db.supervisor_decisions.create(conn, checkfirst=True)
+
+
+def d0006_supervisor_decisions(conn):
+    conn.execute(sa.text("DROP TABLE IF EXISTS supervisor_decisions"))
+
+
 MIGRATIONS = [
     {"id": "0001_agent_steps_video", "description": "add video number to saved agent steps", "apply": m0001_agent_steps_video,
      "down": d0001_agent_steps_video},
@@ -107,6 +116,8 @@ MIGRATIONS = [
      "apply": m0004_approval_rules_binding, "down": d0004_approval_rules_binding},
     {"id": "0005_autonomy_and_learning", "description": "add bounded autonomy runs, learning history and Drive media metadata",
      "apply": m0005_autonomy_and_learning, "down": d0005_autonomy_and_learning},
+    {"id": "0006_supervisor_decisions", "description": "add the auditable record of Hermes supervisor decisions",
+     "apply": m0006_supervisor_decisions, "down": d0006_supervisor_decisions},
 ]
 _BY_ID = {m["id"]: m for m in MIGRATIONS}
 
