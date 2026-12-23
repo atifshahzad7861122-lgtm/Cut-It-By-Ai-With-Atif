@@ -93,11 +93,13 @@ def evaluate_target(job: dict, clip: dict, target: dict) -> dict:
     ok, why = adapters.adapter_for(acc.get("platform")).validate_media(acc, _clip_path(job, clip))
     if not ok:
         return no("MEDIA_INVALID", why, "unsupported")
-    if posting.stop_status().get("stopped"):
+    if posting.stop_status(ctx.uid()).get("stopped"):
         return no("EMERGENCY_STOP", "Publishing is stopped by the emergency stop.", "blocked")
     if any(p.get("user") == ctx.uid() and p.get("job") == job.get("id") and p.get("clip") == clip.get("id")
-           and p.get("account") == aid and p.get("status") in OPEN + ("posted",) for p in posting._posts):
-        return no("DUPLICATE", "This clip is already queued or posted for this account.", "duplicate")
+           and p.get("account") == aid
+           and (p.get("status") in OPEN + ("posted",) or p.get("unknown_outcome")) for p in posting._posts):
+        return no("DUPLICATE", "This clip is already queued or posted, or its last upload outcome is unknown, "
+                  "for this account.", "duplicate")
     row.update(eligible=True, category="eligible")
     if privacy:
         row["visibility"] = privacy
@@ -122,8 +124,8 @@ def idempotency_key(user: str, job_id: str, clip_id: str, account_id: str, platf
 def _evaluate(job: dict, clip: dict, targets: list) -> tuple:
     rows = [evaluate_target(job, clip, t) for t in targets]
     eligible = [{k: r[k] for k in ("account_id", "platform", "scheduled_at", "visibility")} for r in rows if r["eligible"]]
-    skipped = [{k: r[k] for k in ("account_id", "platform", "reason_code", "reason", "category")}
-               for r in rows if not r["eligible"]]
+    skipped = [{k: r[k] for k in ("account_id", "platform", "scheduled_at", "visibility", "reason_code", "reason",
+                                 "category")} for r in rows if not r["eligible"]]
     return eligible, skipped
 
 
@@ -237,6 +239,7 @@ def execute_plan(plan_id: str) -> dict:
             approved.append(t)
         else:
             refused.append({"account_id": t["account_id"], "platform": t.get("platform", ""),
+                            "scheduled_at": t.get("scheduled_at") or 0.0, "visibility": t.get("visibility") or "",
                             "reason_code": "APPROVAL_REQUIRED", "reason": why, "category": "blocked"})
     if not approved:
         raise ValueError("No target has an approval yet: " + (refused[0]["reason"] if refused else "ask for approval first."))
@@ -251,7 +254,9 @@ def execute_plan(plan_id: str) -> dict:
             dup = c.execute(sa.select(db.publish_jobs).where(
                 db.publish_jobs.c.user_id == ctx.uid(), db.publish_jobs.c.idempotency_key == key)).first()
         if dup:
-            refused.append({"account_id": aid, "platform": t.get("platform", ""), "reason_code": "DUPLICATE_JOB",
+            refused.append({"account_id": aid, "platform": t.get("platform", ""),
+                            "scheduled_at": t.get("scheduled_at") or 0.0, "visibility": t.get("visibility") or "",
+                            "reason_code": "DUPLICATE_JOB",
                             "reason": "This clip already has a publish job for this account and time.",
                             "category": "duplicate"})
             continue
@@ -260,11 +265,15 @@ def execute_plan(plan_id: str) -> dict:
         try:
             made = posting.enqueue(job, clip, [aid], at=at, visibility=vis)
         except ValueError as e:
-            refused.append({"account_id": aid, "platform": t.get("platform", ""), "reason_code": "ENQUEUE_REFUSED",
+            refused.append({"account_id": aid, "platform": t.get("platform", ""),
+                            "scheduled_at": t.get("scheduled_at") or 0.0, "visibility": t.get("visibility") or "",
+                            "reason_code": "ENQUEUE_REFUSED",
                             "reason": str(e)[:200], "category": "blocked"})
             continue
         if not made:
-            refused.append({"account_id": aid, "platform": t.get("platform", ""), "reason_code": "NOT_QUEUED",
+            refused.append({"account_id": aid, "platform": t.get("platform", ""),
+                            "scheduled_at": t.get("scheduled_at") or 0.0, "visibility": t.get("visibility") or "",
+                            "reason_code": "NOT_QUEUED",
                             "reason": "The account is paused, disconnected or already has this clip queued.",
                             "category": "skipped"})
             continue

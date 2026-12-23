@@ -771,11 +771,12 @@ def _twitch_finish(code: str) -> dict:
     login = str(row.get("login") or "")
     name = str(row.get("display_name") or login or "Twitch channel")
     now = time.time()
-    scope = str(tok.get("scope") or "")
+    scopes = granted_scopes({"scope": tok.get("scope")}) or TW_SCOPES.split()
+    scope = " ".join(scopes)
     acc = {"id": f"tw_{uid}", "platform": "twitch", "provider": "twitch", "provider_account_id": uid,
            "name": name, "display_name": name, "handle": "@" + login if login else "", "added": now,
            "access_token": token, "refresh_token": str(tok.get("refresh_token") or ""),
-           "scope": scope or TW_SCOPES, "scopes": [p for p in (scope or TW_SCOPES).split() if p],
+           "scope": scope, "scopes": scopes,
            "expires": now + int(tok.get("expires_in") or 3600) - 120,
            "last_validated": now, "connection_status": "connected", "last_error": ""}
     _put(acc)

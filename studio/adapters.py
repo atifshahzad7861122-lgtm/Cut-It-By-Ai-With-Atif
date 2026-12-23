@@ -107,8 +107,9 @@ def twitch_exchange(code: str) -> dict:
     data = r.json() or {}
     if not data.get("access_token"):
         raise ValueError("Twitch did not return a sign-in token. Try again.")
+    scopes = accounts.granted_scopes({"scope": data.get("scope")}) or TWITCH_SCOPES.split()
     return {"access_token": data["access_token"], "refresh_token": data.get("refresh_token", ""),
-            "expires_in": int(data.get("expires_in") or 0), "scope": str(data.get("scope") or ""),
+            "expires_in": int(data.get("expires_in") or 0), "scope": " ".join(scopes), "scopes": scopes,
             "expires": time.time() + int(data.get("expires_in") or 3600) - 60}
 
 
@@ -127,7 +128,7 @@ def twitch_channel(access_token: str) -> dict:
     return {"id": f"tw_{row.get('id')}", "provider_account_id": str(row.get("id") or ""), "platform": "twitch",
             "name": str(row.get("display_name") or login or "Twitch channel"),
             "display_name": str(row.get("display_name") or login or "Twitch channel"),
-            "handle": "@" + login if login else ""}
+            "login": login, "handle": "@" + login if login else ""}
 
 
 # ------------------------------------------------------------------ the adapter contract

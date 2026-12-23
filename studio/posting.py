@@ -12,7 +12,7 @@ import json
 
 import sqlalchemy as sa
 
-from . import accounts, alerts, config, creators, ctx, db, errors as error_types, events, idempotency, jobs, live, safety, workflow
+from . import accounts, adapters, alerts, config, creators, ctx, db, errors as error_types, events, idempotency, jobs, live, safety, workflow
 
 _lock = threading.RLock()
 _FILE = config.DATA_DIR / "posts.json"
@@ -40,25 +40,54 @@ def _stop_file() -> Path:
     return config.DATA_DIR / "publish_stop.json"
 
 
-def stop_status() -> dict:
-    """Is the emergency stop on? Never raises; a missing or damaged file means it is off."""
+def _stop_data() -> dict:
     try:
         data = json.loads(_stop_file().read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return {"stopped": False, "at": 0.0, "by": "", "scope": ""}
-    if not isinstance(data, dict):
-        return {"stopped": False, "at": 0.0, "by": "", "scope": ""}
-    return {"stopped": bool(data.get("stopped")), "at": float(data.get("at") or 0), "by": str(data.get("by") or ""),
-            "scope": str(data.get("scope") or "all")}
+        return {}
+    return data if isinstance(data, dict) else {}
 
 
-def _write_stop(stopped: bool, *, user: str = "", scope: str = "all") -> None:
+def _empty_stop() -> dict:
+    return {"stopped": False, "at": 0.0, "by": "", "scope": ""}
+
+
+def stop_status(user: str = None) -> dict:
+    """Is the emergency stop on for this owner? Never raises; a missing or damaged file means it is off."""
+    try:
+        data = _stop_data()
+        users = data.get("users")
+        if not isinstance(users, dict):
+            # old shared file format: one switch for everyone
+            if data.get("stopped"):
+                return {"stopped": True, "at": float(data.get("at") or 0), "by": str(data.get("by") or ""),
+                        "scope": str(data.get("scope") or "all")}
+            return _empty_stop()
+        uid = user if user is not None else ctx.uid_or_none()
+        row = users.get(str(uid)) if uid else None
+        if not isinstance(row, dict):
+            return _empty_stop()
+        return {"stopped": bool(row.get("stopped")), "at": float(row.get("at") or 0),
+                "by": str(row.get("by") or ""), "scope": str(row.get("scope") or "all")}
+    except Exception:  # noqa: BLE001 - a status read never raises
+        return _empty_stop()
+
+
+def _write_stop(stopped: bool, user: str, scope: str = "all") -> None:
+    uid = str(user or "")
+    if not uid:
+        return
     path = _stop_file()
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
+        data = _stop_data()
+        users = dict(data.get("users")) if isinstance(data.get("users"), dict) else {}
+        if stopped:
+            users[uid] = {"stopped": True, "at": time.time(), "by": uid[:40], "scope": str(scope or "all")[:20]}
+        else:
+            users.pop(uid, None)
         tmp = path.with_name(path.name + f".{os.getpid()}.tmp")
-        tmp.write_text(json.dumps({"stopped": bool(stopped), "at": time.time(), "by": str(user or "")[:40],
-                                   "scope": str(scope or "all")[:20]}), encoding="utf-8")
+        tmp.write_text(json.dumps({"users": users}), encoding="utf-8")
         tmp.replace(path)
     except OSError:
         pass
@@ -98,10 +127,13 @@ def stop_all(scope: str = "all", user: str = None) -> dict:
     Already running uploads are not cancelled or corrupted; only waiting posts are held. Nothing is deleted.
     """
     scope = str(scope or "all").strip().lower()[:20] or "all"
+    user = user or ctx.uid_or_none()
+    if not user:
+        raise ValueError("Sign in to use the emergency stop.")
     held = 0
     with _lock:
         for p in _posts:
-            if user and p.get("user") != user:
+            if p.get("user") != user:
                 continue
             if p.get("status") == "scheduled":
                 p["status"] = "held"
@@ -114,7 +146,7 @@ def stop_all(scope: str = "all", user: str = None) -> dict:
                 _save()
             except Exception:  # noqa: BLE001 - the stop switch must still be recorded
                 pass
-        _write_stop(True, user=user or "", scope=scope)
+        _write_stop(True, user, scope=scope)
     try:
         from . import opslog
         opslog.write("publishing_emergency_stop", user=user or "", scope=scope, held=held)
@@ -124,15 +156,18 @@ def stop_all(scope: str = "all", user: str = None) -> dict:
         ctx.bump(user or '')
     except Exception:  # noqa: BLE001
         pass
-    return {**stop_status(), "held": held}
+    return {**stop_status(user), "held": held}
 
 
 def resume_all(user: str = None) -> dict:
     """Turn the emergency stop off and put back only held posts that are still valid and authorized."""
+    user = user or ctx.uid_or_none()
+    if not user:
+        raise ValueError("Sign in to resume publishing.")
     resumed, kept = 0, 0
     with _lock:
         for p in _posts:
-            if user and p.get("user") != user:
+            if p.get("user") != user:
                 continue
             if p.get("status") == "held":
                 code, why = _resume_problem(p)
@@ -141,7 +176,8 @@ def resume_all(user: str = None) -> dict:
                              error="Not resumed: " + (why or code), held_checked_at=time.time())
                     kept += 1
                     continue
-                p.update(status="scheduled", due_at=time.time(), error_code="", error=None)
+                due = max(float(p.get("due_at") or 0), time.time())
+                p.update(status="scheduled", due_at=due, error_code="", error=None)
                 p.pop("held_at", None)
                 resumed += 1
         if resumed or kept:
@@ -149,7 +185,7 @@ def resume_all(user: str = None) -> dict:
                 _save()
             except Exception:  # noqa: BLE001
                 pass
-        _write_stop(False, user=user or "")
+        _write_stop(False, user)
     try:
         from . import opslog
         opslog.write("publishing_resumed", user=user or "", resumed=resumed, kept_held=kept)
@@ -159,7 +195,7 @@ def resume_all(user: str = None) -> dict:
         ctx.bump(user or '')
     except Exception:  # noqa: BLE001
         pass
-    return {**stop_status(), "resumed": resumed, "kept_held": kept}
+    return {**stop_status(user), "resumed": resumed, "kept_held": kept}
 
 
 def views_by_campaign() -> dict:
@@ -499,7 +535,7 @@ def enqueue(job, clip, account_ids, now=False, at=None, day=None, gap_min=None, 
         raise ValueError("Visibility must be private, unlisted or public.")
     made = []
     with _lock:
-        if stop_status().get("stopped"):
+        if stop_status(ctx.uid_or_none()).get("stopped"):
             raise ValueError("Publishing is stopped by the emergency stop. Resume publishing before adding posts.")
         if safety.publish_mode() == "blocked" and not safety.test_mode():
             raise ValueError("Publishing is blocked. Set PEAKCUT_PUBLISH_MODE to private_only or live before adding posts.")
@@ -522,13 +558,15 @@ def enqueue(job, clip, account_ids, now=False, at=None, day=None, gap_min=None, 
             acc = accounts.get(aid)
             if not acc or accounts._connection_status(acc) != "connected":
                 continue  # no account is used unless it is explicitly connected
+            if not adapters.supports_publish(acc.get("platform")):
+                continue  # this platform cannot accept video posts
             if acc.get("paused"):
                 continue  # paused accounts get no new posts, with or without a campaign
             if campaign_key and not accounts.eligible_for_campaign(aid, campaign_key):
                 continue  # not eligible for this campaign
             if any(p["job"] == job["id"] and p["clip"] == clip["id"] and p["account"] == aid
-                   and p["status"] in OPEN + ("posted",) for p in _mine()):
-                continue  # never post the same clip to the same account twice
+                   and (p["status"] in OPEN + ("posted",) or p.get("unknown_outcome")) for p in _mine()):
+                continue  # never post the same clip to the same account twice, even after an unknown upload outcome
             if not _cross_post_allowed(job, clip, campaign_key):
                 other = next((p for p in _mine() if p["job"] == job["id"] and p["clip"] == clip["id"]
                               and p["account"] != aid and p["status"] in ("posted", "posting")), None)
@@ -664,7 +702,7 @@ def _advance_publish_state(job, artifact_id, p):
 
 def _post(p):
     from . import approvals      # imported here: approvals reads jobs, which this module also uses
-    if stop_status().get("stopped"):
+    if stop_status(p.get("user") or ctx.uid_or_none()).get("stopped"):
         p.update(status="held", held_at=time.time(), error_code="EMERGENCY_STOP",
                  error="Held by emergency stop. Resume publishing to send it again.")
         _save()
@@ -929,9 +967,17 @@ def _run():
     # so nine posts planned for 6 pm all start at 6 pm instead of waiting behind each other's uploads.
     while True:
         time.sleep(3)
-        if stop_status().get("stopped"):
-            continue
-        due = [p for p in list(_posts) if p["status"] == "scheduled" and p["due_at"] <= time.time() and p.get("user")]
+        now = time.time()
+        stopped = {}
+        due = []
+        for p in list(_posts):
+            if p["status"] != "scheduled" or p["due_at"] > now or not p.get("user"):
+                continue
+            owner = p["user"]
+            if owner not in stopped:
+                stopped[owner] = stop_status(owner).get("stopped")
+            if not stopped[owner]:
+                due.append(p)
         for p in due:
             try:
                 with ctx.as_user(p["user"]):
@@ -1256,7 +1302,8 @@ def schedule(start, end) -> dict:
             rows.append(_row(p, names))
     rows.sort(key=lambda r: r["at"])
     return {"posts": rows, "paused": accounts.settings()["paused"],
-            "accounts": [{"id": a["id"], "platform": a["platform"], "name": a["name"]} for a in accounts.list_accounts()],
+            "accounts": [{"id": a["id"], "platform": a["platform"], "name": a["name"]}
+                         for a in accounts.list_accounts() if adapters.supports_publish(a["platform"])],
             "waiting": waiting(), "day_limit": int(accounts.settings().get("day_limit", 3))}
 
 

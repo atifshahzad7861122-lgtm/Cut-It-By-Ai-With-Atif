@@ -200,10 +200,11 @@ def fake_post(url, data=None, **kw):
         code = (data or {}).get("code") or "refresh"
         grant = (data or {}).get("grant_type")
         tokens = {"code-1": "tw-access", "tw-code-1": "tw-access-1", "tw-code-2": "tw-access-2",
-                  "tw-code-3": "tw-access-3"}
+                  "tw-code-3": "tw-access-3", "tw-code-list": "tw-access-list"}
         token = tokens.get(code, "tw-access-refreshed" if grant == "refresh_token" else "tw-access")
+        scope = ["user:read:email"] if code == "tw-code-list" else "user:read:email"
         return R(200, {"access_token": token, "refresh_token": "tw-refresh-" + token,
-                       "expires_in": 3600, "scope": "user:read:email"})
+                       "expires_in": 3600, "scope": scope})
     if url == "https://id.twitch.tv/oauth2/revoke":
         return R(200, {})
     if url == accounts.TT + "/oauth/token/":
@@ -224,6 +225,8 @@ def fake_get(url, params=None, headers=None, **kw):
             return R(200, {"data": [{"id": "222", "login": "chan2", "display_name": "Channel Two"}]})
         if token == "Bearer tw-access-3":
             return R(200, {"data": [{"id": "333", "login": "chan3", "display_name": "Channel Three"}]})
+        if token == "Bearer tw-access-list":
+            return R(200, {"data": [{"id": "444", "login": "chan4", "display_name": "Channel Four"}]})
         return R(200, {"data": [{"id": "12345", "login": "chan", "display_name": "Channel Name"}]})
     if url == "https://graph.instagram.com/me":
         tok = (headers or {}).get("Authorization", "")
@@ -762,6 +765,109 @@ with env(PEAKCUT_TWITCH_CLIENT_ID="tw-client-123", PEAKCUT_TWITCH_CLIENT_SECRET=
         check("disconnecting Twitch revokes and removes only that account",
               (disc.get("provider_revoked"), "tw_111" not in {a["id"] for a in accounts._all()},
                "tw_222" in {a["id"] for a in accounts._all()}), (True, True, True))
+
+# ---- 9b. beta review fixes: per-user stop, resume timing, plan target fields, duplicates, Twitch filter and scope
+# per-user emergency stop: two owners do not stop or resume each other
+with ctx.as_user(owner.id), env(PEAKCUT_PUBLISH_MODE="blocked", PEAKCUT_TEST_MODE="1"):
+    posting.stop_all(user=owner.id)
+check("the emergency stop is separate for each owner",
+      (posting.stop_status(owner.id)["stopped"], posting.stop_status(other.id)["stopped"]), (True, False))
+with ctx.as_user(other.id):
+    posting.stop_all(user=other.id)
+    posting.resume_all(user=other.id)
+check("one owner resuming does not clear another owner's stop",
+      (posting.stop_status(owner.id)["stopped"], posting.stop_status(other.id)["stopped"]), (True, False))
+with ctx.as_user(owner.id):
+    posting.resume_all(user=owner.id)
+check("each owner can turn their own stop off", (posting.stop_status(owner.id)["stopped"],
+                                                 posting.stop_status(other.id)["stopped"]), (False, False))
+r_ostop = other_cl.post("/api/publishing/stop", json={}, headers=ORIGIN)
+check("the stop route only stops the signed-in owner",
+      (r_ostop.status_code, posting.stop_status(other.id)["stopped"], posting.stop_status(owner.id)["stopped"]),
+      (200, True, False))
+with ctx.as_user(other.id):
+    posting.resume_all(user=other.id)
+
+# resume keeps a future planned time instead of sending the post at once
+resume_job, resume_clip = make_clip("resumefuture")
+resume_at = time.time() + 7200
+with ctx.as_user(owner.id), env(PEAKCUT_PUBLISH_MODE="blocked", PEAKCUT_TEST_MODE="1"):
+    resume_post = posting.enqueue(resume_job, resume_clip, ["yt_a"], at=resume_at, visibility="private")[0]
+approve_clip(resume_job, resume_clip, "yt_a")
+with ctx.as_user(owner.id):
+    posting.stop_all(user=owner.id)
+    held_status = next(p for p in posting._posts if p["id"] == resume_post["id"])["status"]
+    posting.resume_all(user=owner.id)
+    freed_resume = next(p for p in posting._posts if p["id"] == resume_post["id"])
+check("resume keeps a held post's future planned time",
+      (held_status, freed_resume["status"], abs(freed_resume["due_at"] - resume_at) < 1),
+      ("held", "scheduled", True))
+with ctx.as_user(owner.id):
+    posting.cancel(resume_post["id"])
+
+# skipped plan targets keep their planned time and visibility for a later check
+skip_job, skip_clip = make_clip("skipmeta")
+skip_at = time.time() + 3600
+with ctx.as_user(owner.id), env(PEAKCUT_PUBLISH_MODE="approved_accounts_only", PEAKCUT_TEST_MODE="1"):
+    skip_plan = publish_plans.create_plan(skip_job["id"], skip_clip["id"],
+                                          [{"account_id": "yt_paused", "scheduled_at": skip_at,
+                                            "visibility": "unlisted"}])
+skip_row = skip_plan["skipped"][0] if skip_plan["skipped"] else {}
+check("a skipped plan target keeps its planned time and visibility",
+      (skip_row.get("reason_code"), skip_row.get("scheduled_at"), skip_row.get("visibility")),
+      ("ACCOUNT_PAUSED", skip_at, "unlisted"))
+with ctx.as_user(owner.id):
+    accounts.set_paused("yt_paused", False)
+    accounts.set_approved("yt_paused", True)
+with ctx.as_user(owner.id), env(PEAKCUT_PUBLISH_MODE="approved_accounts_only", PEAKCUT_TEST_MODE="1"):
+    checked_skip = publish_plans.validate_plan(skip_plan["id"])
+skip_target = next((t for t in checked_skip["targets"] if t["account_id"] == "yt_paused"), {})
+check("a skipped target that becomes eligible keeps its planned time and visibility",
+      (checked_skip["state"], skip_target.get("scheduled_at"), skip_target.get("visibility")),
+      ("ready", skip_at, "unlisted"))
+with ctx.as_user(owner.id):
+    accounts.set_paused("yt_paused", True)
+    accounts.set_approved("yt_paused", False)
+
+# unknown upload outcome blocks a new queue entry and a new plan target
+unk_job, unk_clip = make_clip("unknowndup")
+with ctx.as_user(owner.id), env(PEAKCUT_PUBLISH_MODE="blocked", PEAKCUT_TEST_MODE="1"):
+    unk_post = posting.enqueue(unk_job, unk_clip, ["tt_b"], visibility="private")[0]
+with ctx.as_user(owner.id):
+    for p in posting._posts:
+        if p["id"] == unk_post["id"]:
+            p.update(status="failed", error_code="NETWORK_ERROR", error="timeout before result", unknown_outcome=True)
+    posting._save()
+    again = posting.enqueue(unk_job, unk_clip, ["tt_b"])
+check("a new queue entry is refused for a clip with an unknown upload outcome", again, [])
+with ctx.as_user(owner.id), env(PEAKCUT_PUBLISH_MODE="approved_accounts_only", PEAKCUT_TEST_MODE="1"):
+    unk_plan = publish_plans.create_plan(unk_job["id"], unk_clip["id"], ["tt_b"], visibility="private")
+check("a new plan target is skipped for a clip with an unknown upload outcome",
+      (unk_plan["state"], unk_plan["skipped"][0]["reason_code"] if unk_plan["skipped"] else ""),
+      ("blocked", "DUPLICATE"))
+
+# Twitch cannot upload: it is not queued and not shown in schedule account choices
+twf_job, twf_clip = make_clip("twitchfilter")
+with ctx.as_user(owner.id), env(PEAKCUT_PUBLISH_MODE="blocked", PEAKCUT_TEST_MODE="1"):
+    twf_made = posting.enqueue(twf_job, twf_clip, ["tw_222"], visibility="private")
+    sched = posting.schedule(time.time() - 60, time.time() + 86400)
+sched_ids = {a["id"] for a in sched["accounts"]}
+check("a Twitch account is not queued for video posting", twf_made, [])
+check("schedule account choices leave out platforms that cannot upload",
+      ("tw_222" not in sched_ids, "yt_a" in sched_ids), (True, True))
+
+# Twitch token scope returned as a JSON list is stored as clean scope names
+with env(PEAKCUT_TWITCH_CLIENT_ID="tw-client-123", PEAKCUT_TWITCH_CLIENT_SECRET="tw-secret"), ctx.as_user(owner.id):
+    list_acc = accounts._twitch_finish("tw-code-list")
+    list_grant = adapters.twitch_exchange("tw-code-list")
+    list_chan = adapters.twitch_channel("tw-access-list")
+check("a Twitch list scope is saved as clean scope names",
+      (list_acc.get("scope"), list_acc.get("scopes")), ("user:read:email", ["user:read:email"]))
+check("the Twitch adapter normalizes a list scope response",
+      (list_grant.get("scope"), list_grant.get("scopes")), ("user:read:email", ["user:read:email"]))
+check("the Twitch channel identity includes the login name", list_chan.get("login"), "chan4")
+with ctx.as_user(owner.id):
+    accounts.disconnect("tw_444", revoke=True)
 
 # ---- 10. opt-in provider smoke tool gates and output
 smoke_job, smoke_clip = make_clip("smokeclip")
