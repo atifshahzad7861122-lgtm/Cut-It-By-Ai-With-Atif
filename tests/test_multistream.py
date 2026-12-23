@@ -7,7 +7,7 @@ from unittest.mock import MagicMock, patch
 
 os.environ["PEAKCUT_DATA"] = tempfile.mkdtemp(prefix="pc-mstream-")
 os.environ.update(DATABASE_URL="", PEAKCUT_ACCOUNTS="0", PEAKCUT_PUBLIC_URL="http://127.0.0.1:8765",
-                  PEAKCUT_MAX_LIVE="20")
+                  PEAKCUT_MAX_LIVE="20", PEAKCUT_PUBLISH_MODE="blocked", PEAKCUT_TEST_MODE="1")
 sys.path.insert(0, ".")
 
 from fastapi.testclient import TestClient

@@ -27,7 +27,7 @@ from . import admin as admins
 from . import campaign_rules, campaigns, discover
 from . import account, load, shortcut, updates
 from . import (accounts, agenttools, ai, alerts, analytics, approvals, auth, brain, brand_kits, branding, brands, config,
-               connect_links, profile_updates,
+               connect_links, profile_updates, publish_plans,
                creators, ctx, curation, db, drive,
                facecam_detect, jobs, layouts, live, media, posting, profiles, render, safe,
                styling, subtitles, templates, transcribe, usage, whop, earnings, storage)
@@ -49,7 +49,7 @@ OPEN = ("/api/auth/", "/pub/", "/api/public", "/auth/google/", "/auth/verify", "
         "/connect/",
         # OAuth callbacks are public because a bulk connect link is opened in a browser with no dashboard login.
         # Each callback checks its random single-use state and works only for the owner tied to that state.
-        "/oauth/youtube/callback", "/oauth/instagram/callback", "/oauth/tiktok/callback")
+        "/oauth/youtube/callback", "/oauth/instagram/callback", "/oauth/tiktok/callback", "/oauth/twitch/callback")
 PAGES = {"/": "landing.html", "/login": "auth.html", "/signup": "auth.html", "/reset": "reset.html",
          "/legal": "legal.html", "/privacy": "legal.html", "/terms": "legal.html", "/acceptable-use": "legal.html",
          "/data-deletion": "legal.html"}
@@ -511,7 +511,10 @@ def _req_admin(request: Request) -> bool:
 
 def _link_admin(request: Request, row: dict) -> bool:
     """Can this browser use a closed platform through this link? Only an admin, and only on the admin's own link."""
-    return _req_admin(request) and accounts.user_is_admin(str((row or {}).get("user") or ""))
+    u = getattr(request.state, "user", None)
+    owner = str((row or {}).get("user") or "")
+    return bool(u and u.is_admin and not u.disabled and owner and str(u.id) == owner
+                and accounts.user_is_admin(owner))
 
 
 def _need_verified():
@@ -906,7 +909,7 @@ def status(request: Request):
     return {"user": auth.public(me_), "update": updates.latest() if me_.is_admin else None, "updater": updates.state() if me_.is_admin and (updates.latest() or updates.auto_on()) else None,
             "updated": updates.updated() if me_.is_admin else None, "accounts": config.ACCOUNTS, "disk_full": load.disk_full(), "no_ffmpeg": bool(_tools.missing()), "links": {"repo": config.REPO_URL, "follow": config.FOLLOW_URL}, "ai": usage.brief(), "unread": notices.unread(),
             "tour": not accounts.settings()["tour_done"], "ask_rating": _ask_rating(),
-            "youtube": accounts.youtube_ready(), "connect": {p: accounts.can_connect(p) and (accounts.app_open(p) or bool(getattr(me_, "is_admin", False))) for p in accounts.PLATFORM_NAMES}, "open": {p: accounts.can_connect(p) and accounts.app_open(p) for p in accounts.PLATFORM_NAMES}, "max_upload_mb": config.MAX_UPLOAD_MB, "upload_part_mb": config.UPLOAD_PART_MB, "max_batch": config.MAX_ACTIVE_JOBS_PER_USER,
+            "youtube": accounts.youtube_ready(), "connect": {p: accounts.can_connect(p) and (accounts.app_open(p) or bool(getattr(me_, "is_admin", False))) for p in accounts.PLATFORM_NAMES}, "open": {p: accounts.can_connect(p) and accounts.app_open(p) for p in accounts.PLATFORM_NAMES},             "publishing": posting.stop_status(), "max_upload_mb": config.MAX_UPLOAD_MB, "upload_part_mb": config.UPLOAD_PART_MB, "max_batch": config.MAX_ACTIVE_JOBS_PER_USER,
             "styles": {k: v["label"] for k, v in render.STYLES.items()}, "layouts": render.LAYOUTS, "speech": _speech_brief(),
             "aspects": list(layouts.ASPECTS.keys()), "templates": list(styling.TEMPLATES),
             "cap_langs": brain.CAP_LANGS,
@@ -3247,6 +3250,84 @@ def bulk_accounts(body: dict = Body(...)):
         raise HTTPException(400, str(e))
 
 
+@app.put("/api/accounts/{aid}/approved")
+def put_account_approved(aid: str, body: dict = Body(...)):
+    """Mark one account as approved for live publishing (used by private_only and approved_accounts_only modes)."""
+    try:
+        return accounts.set_approved(aid, bool(body.get("approved")))
+    except LookupError:
+        raise HTTPException(404, "That account is not connected.")
+
+
+@app.get("/api/platform-capabilities")
+def platform_capabilities():
+    """What each platform adapter can really do today. Used for capability badges and agent context."""
+    from . import adapters
+    return {"platforms": adapters.capabilities_public()}
+
+
+@app.get("/api/publishing/stop")
+def publishing_stop_get():
+    return posting.stop_status()
+
+
+@app.post("/api/publishing/stop")
+def publishing_stop(body: dict = Body(default={})):
+    """Emergency stop: hold every waiting post for the owner and refuse new queue entries."""
+    return posting.stop_all(scope=str((body or {}).get("scope") or "all"), user=ctx.uid())
+
+
+@app.post("/api/publishing/resume")
+def publishing_resume():
+    """Turn the emergency stop off and put held posts back in the queue."""
+    return posting.resume_all(user=ctx.uid())
+
+
+@app.get("/api/publish-plans")
+def publish_plans_list(limit: int = 50):
+    return {"plans": publish_plans.list_plans(limit)}
+
+
+@app.post("/api/publish-plans")
+def publish_plans_new(body: dict = Body(...)):
+    try:
+        return publish_plans.create_plan(str(body.get("job_id") or ""), str(body.get("clip_id") or ""),
+                                         body.get("targets") or body.get("accounts") or [],
+                                         requires_approval=bool(body.get("requires_approval", True)),
+                                         visibility=str(body.get("visibility") or ""))
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/api/publish-plans/{plan_id}")
+def publish_plan_get(plan_id: str):
+    try:
+        return publish_plans.status(plan_id)
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+
+
+@app.post("/api/publish-plans/{plan_id}/{action}")
+def publish_plan_action(plan_id: str, action: str, body: dict = Body(default={})):
+    try:
+        if action == "validate":
+            return publish_plans.validate_plan(plan_id)
+        if action in ("request-approval", "request_approval"):
+            return publish_plans.request_approval(plan_id, note=str((body or {}).get("note") or ""))
+        if action == "execute":
+            return publish_plans.execute_plan(plan_id)
+        if action == "retry":
+            return publish_plans.retry_job(plan_id, account_id=str((body or {}).get("account_id") or ""),
+                                           post_id=str((body or {}).get("post_id") or ""))
+        raise HTTPException(404)
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
 @app.get("/api/connect-links")
 def connect_link_list():
     return {"links": connect_links.list_links(ctx.uid())}
@@ -4033,6 +4114,7 @@ def _link_page_response(token: str, *, error: str = "", connected: str = "", rev
             "youtube": "Google shows its account chooser, so you can pick another Google account already signed in to this browser. One Google account with more than one channel asks you to tick the channels on this page.",
             "instagram": "Sign in with the Instagram or Facebook account you want to connect. If the browser is already signed in to a different account, choose “Add another account” on Meta's page, or use a private window.",
             "tiktok": "TikTok may use the account already signed in to this browser. To add a different account, sign out of TikTok first or use a private window, then press Connect again.",
+            "twitch": "Sign in on Twitch's own page. Twitch is used for channel identity and live clips only; it does not accept video uploads from this server.",
         }
         for pf in link.get("platforms") or []:
             name = connect_links.PLATFORM_NAMES.get(pf, pf)
@@ -4058,7 +4140,7 @@ def _link_page_response(token: str, *, error: str = "", connected: str = "", rev
         conn_html = (f"<div style='margin-top:18px'><h2>Connected with this link ({link.get('connections', 0)})</h2>"
                      f"<ul class='accounts'>{items}</ul></div>")
     until = time.strftime("%d %b %Y, %H:%M UTC", time.gmtime(float(link.get("expires_at") or 0)))
-    remaining = max(0, int(link.get("max_connections") or 0) - len(connected_rows))
+    remaining = max(0, int(link.get("max_connections") or 0) - int(link.get("connections") or 0))
     body = f"""<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="robots" content="noindex,nofollow"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="strict-origin-when-cross-origin"><title>{esc(title)} · Cut it by Ai With Atif</title>
@@ -4091,7 +4173,7 @@ def connect_link_start(request: Request, token: str, platform: str):
         if not accounts.can_connect(platform):
             raise ValueError(f"Connecting {accounts.PLATFORM_NAMES[platform]} isn't set up on this server yet. Ask the owner to set up the server's app.")
         _throttle("connect-link:" + str(row.get("id") or ""), 60, 600)
-        state, link_row = connect_links.start_state(token, platform, admin=_req_admin(request))
+        state, link_row = connect_links.start_state(token, platform, admin=_link_admin(request, row))
         url = accounts.authorization_url(platform, state)
     except LookupError:
         raise HTTPException(404, "This connect link is not valid.") from None
@@ -4187,10 +4269,8 @@ def connect_callback(request: Request, platform: str, code: str = "", state: str
                 if platform == "youtube":
                     pending = accounts.youtube_prepare_grant(code, link_id=link_row["id"])
                     return _link_redirect(link_path, review=pending["pending_id"])
-                before = {a["id"] for a in accounts.list_accounts()}
                 acc = accounts.finish_code(platform, code)
                 safe_acc = accounts._safe_account(acc)
-                reconnected = safe_acc["id"] in before
             connect_links.record_accounts(link_row["id"], [safe_acc])
         except HTTPException:
             raise

@@ -156,3 +156,35 @@ Check in that staging server:
 - No new clipping engine or orchestration framework is proposed without a specific unmet capability or measured
   quality gap.
 - No live public post, real account connection, paid API call or external submission was made during this work.
+
+## 7. Refinements verification plan (source checks, rules files, engagement, learning, warm-up, deployment, alerts)
+
+Local automated checks are in `tests/test_improvements.py` (registered in `tests/run.py`). They use temporary
+data, fake HTTP responses and fake alert senders; no network, AI, Drive or upload is used.
+
+### Local / staging checks (safe, no public post)
+
+1. Start PeakCut with `PEAKCUT_PUBLISH_MODE=blocked` and `PEAKCUT_TEST_MODE=1` on a local port.
+2. Run `python tests/run.py` and confirm the improvements suite and the existing gate pass.
+3. Run `python tools/verify_deployment.py --json`. Confirm config, database, data folder, video tools and publish
+   mode pass or warn with plain reasons. Confirm the live publish and external PostgreSQL rows are `skip`.
+4. Owner checks in the app:
+   - Agents > Campaigns > Source discovery: paste a video link and press Check link. Confirm title, length and
+     availability show, and a bad link is refused.
+   - Campaigns > a campaign > What the brand wants: upload a small PDF/TXT rules file. Confirm a new rules
+     version is saved and unknown facts (hashtags, deadline) fill in. Existing known rules stay unchanged.
+   - Agents > Publishing: confirm the warm-up planner shows suggested caps within your limits, and that an
+     expired account shows a reconnect blocker. Apply a learning recommendation only after enough reported
+     posts exist; roll it back and confirm history shows both rows.
+   - Agents > Monitor > Send report and Run patrol with no Discord/Telegram set up: confirm the report is not
+     sent and the message says why. With a test webhook configured, confirm the report arrives once and a new
+     high-priority alert is sent at most once a day per action.
+5. Staging with Discord/Telegram test channels: run patrol twice and confirm the second run sends no duplicate
+   alert. Confirm the daily digest includes the operations report section.
+
+### Live verification (owner only; not done here)
+
+Live publishing was **not** tested: there is no owner-connected social account or explicit authorization here.
+To verify it later, the owner must first complete the OAuth checklist above, keep each platform post private or
+unlisted, approve one clip explicitly, and then follow `PEAKCUT_PUBLISH_MODE=dry_run` before any `live` change.
+Docker, external PostgreSQL and live OAuth callback checks also stay with the owner/operator (see sections 1 to 3).

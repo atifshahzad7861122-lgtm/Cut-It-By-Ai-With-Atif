@@ -7,6 +7,7 @@ the same stretch of the source video for freezedetect: captions keep moving over
 clip itself never looks frozen. A check never stops a clip: if ffmpeg can't read it, there are simply no warnings."""
 from __future__ import annotations
 
+import math
 import re
 import subprocess
 from pathlib import Path
@@ -91,3 +92,50 @@ def check(path: str | Path, duration: float, src: str | Path = None, start: floa
         return judge(measure(path, duration, src, start), duration)
     except (OSError, subprocess.SubprocessError, ValueError):
         return []
+
+
+ASPECTS = {"9:16": 9 / 16, "16:9": 16 / 9, "1:1": 1.0, "4:5": 4 / 5, "4:3": 4 / 3, "3:4": 3 / 4}
+FORMAT_TEXT = {
+    "wrong_aspect": "The clip is the wrong shape for the campaign's aspect ratio.",
+    "wrong_resolution": "The clip resolution is too small to post.",
+    "wrong_duration": "The clip's file length does not match the times chosen for it.",
+}
+
+
+def format_report(path: str | Path, duration: float = None, aspect: str = "9:16",
+                  tolerance: float = 0.75) -> dict:
+    """Read a finished clip's real video file and report its size, shape and length.
+
+    A missing file or ffprobe error is `checked: false` with a plain reason, never a made-up pass.
+    """
+    out = {"checked": False, "width": None, "height": None, "duration": None, "aspect": "",
+           "problems": [], "error": ""}
+    try:
+        from . import media
+        info = media.probe(Path(path))
+    except Exception as e:  # noqa: BLE001 - a file that cannot be read is reported, not hidden
+        out["error"] = "The clip format could not be read: " + str(e)[:120]
+        return out
+    w, h = int(info.get("width") or 0), int(info.get("height") or 0)
+    seconds = info.get("duration")
+    out.update(checked=True, width=w, height=h, duration=seconds)
+    if w > 0 and h > 0:
+        g = math.gcd(w, h)
+        out["aspect"] = f"{w // g}:{h // g}"
+    problems = []
+    if aspect in ASPECTS and w > 0 and h > 0 and abs((w / h) - ASPECTS[aspect]) > 0.03:
+        problems.append({"code": "wrong_aspect",
+                         "text": f"The clip is {out['aspect'] or f'{w}x{h}'}, not {aspect}."})
+    if w > 0 and h > 0 and (w < 240 or h < 240):
+        problems.append({"code": "wrong_resolution",
+                         "text": f"The clip is {w}x{h}, too small to post."})
+    if duration is not None and seconds is not None:
+        try:
+            if abs(float(seconds) - float(duration)) > tolerance:
+                problems.append({"code": "wrong_duration",
+                                 "text": f"The clip file is {float(seconds):.2f} seconds, but "
+                                         f"{float(duration):.2f} seconds were chosen."})
+        except (TypeError, ValueError):
+            pass
+    out["problems"] = problems
+    return out

@@ -1,5 +1,22 @@
 # Changelog
 
+## 2026-12-23 — Close production gaps for beta
+
+### Added
+- Twitch identity persistence: Twitch OAuth + Helix exchange in `studio/accounts.py`, encrypted tokens saved as `tw_<id>` accounts, refresh/revoke, reconnect preserving settings, dashboard card, bulk-link and capability support. Twitch is identity-only (no video upload).
+- Publish-job idempotency key and migration `0008_publish_job_idempotency`; duplicate plan submissions cannot create another job for the same clip/account/time slot.
+- `tools/provider_smoke.py` (opt-in, default off, private-only, explicit `--execute`) and `docs/implementation/PROVIDER_SMOKE_TESTS.md`.
+- `docs/implementation/OPERATIONS_BETA.md` and `docs/implementation/BETA_VERIFICATION_CHECKLIST.md`.
+
+### Changed
+- Safety hardening: blocked mode refuses enqueue/retry, holds due scheduled posts with `PUBLISH_BLOCKED` and skips plan targets; emergency-stop resume releases only valid and authorized held posts; live approval and live upload attempts are audited.
+- Secret redaction helper (`studio/errors.py:redact_secrets`) extended to token shapes and applied to ops logs.
+
+### Beta verification preparation (no real provider or public post)
+- Added Settings > Publish plans dashboard screen (plan list, targets, skipped reasons, approval state and posting results, plus Check again) and `tools/check_publish_plans_screen.py` Playwright browser check.
+- Added `tests/test_beta_verification.py` (migration 0008 with rollback, reusable link for four platforms, backup/restore, secret scan) and `docs/implementation/BETA_RELEASE_REPORT.md`.
+- Documented the isolated staging environment and exact callback URLs in `OPERATIONS_BETA.md`; added automated check commands and release gates to `BETA_VERIFICATION_CHECKLIST.md`.
+
 ## 2026-12-19 — Bounded-autonomy clipping agent (inside existing architecture)
 
 ### Added

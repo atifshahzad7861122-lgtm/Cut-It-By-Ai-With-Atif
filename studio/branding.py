@@ -15,13 +15,15 @@ import re
 import threading
 import time
 
-from . import accounts, config, creators, ctx, jobs, templates
+from . import accounts, campaign_rules, config, creators, ctx, jobs, templates
 
 FIELDS = ("display_name", "handle", "bio", "niche", "audience", "tone", "link",
           "primary_color", "accent_color", "template", "hashtags", "watermark_text")
 TEXT_LIMITS = {"display_name": 60, "handle": 40, "bio": 200, "niche": 80, "audience": 120,
                "tone": 120, "link": 200, "watermark_text": 60}
 REQUIRED = ("display_name", "handle", "bio", "primary_color", "accent_color", "template", "hashtags")
+OPTIONAL = ("niche", "audience", "tone")
+PROVENANCE = ("owner input", "existing brand guide", "campaign rule", "generated suggestion")
 SCOPES = ("default", "campaign", "creator", "account")
 LABELS = {"display_name": "display name", "handle": "handle", "bio": "bio", "niche": "niche",
           "audience": "audience", "tone": "tone", "link": "link", "primary_color": "caption colour",
@@ -156,6 +158,16 @@ def _read() -> dict:
                     continue
                 if clean:
                     clean["updated_at"] = float(item.get("updated_at") or 0)
+                    prov = item.get("provenance") if isinstance(item.get("provenance"), dict) else {}
+                    clean["provenance"] = {k: str(v) for k, v in prov.items()
+                                           if k in FIELDS and str(v) in PROVENANCE}
+                    if scope_of(sid) == "campaign":
+                        try:
+                            clean["rules_version"] = int(item.get("rules_version") or 0)
+                        except (TypeError, ValueError):
+                            clean["rules_version"] = 0
+                        clean["rules_hash"] = str(item.get("rules_hash") or "")
+                        clean["rules_saved_at"] = float(item.get("rules_saved_at") or 0)
                     profiles[sid] = clean
         got = {"profiles": profiles}
         _mem[uid] = got
@@ -171,6 +183,10 @@ def _write(data: dict):
         tmp.replace(f)
         _mem[ctx.uid()] = copy.deepcopy(data)
     ctx.bump()
+
+
+def scope_of(sid: str) -> str:
+    return "default" if sid == "default" else sid.split(":", 1)[0]
 
 
 def style_name(tid: str) -> str:
@@ -191,8 +207,44 @@ def _view(scope: str, key: str, stored: dict) -> dict:
     out["template_name"] = style_name(out["template"]) if out["template"] else ""
     out["updated_at"] = stored.get("updated_at") or 0
     missing = [LABELS[name] for name in REQUIRED if not out.get(name)]
+    optional_missing = [LABELS[name] for name in OPTIONAL if not out.get(name)]
+    have = len(REQUIRED) - len(missing)
     out["missing"] = missing
     out["ready"] = bool(stored) and not missing
+    out["optional_missing"] = optional_missing
+    out["completeness"] = {"required_present": have, "required_total": len(REQUIRED),
+                           "percent": round(100 * have / len(REQUIRED)), "complete": out["ready"],
+                           "optional_present": [name for name in OPTIONAL if out.get(name)],
+                           "optional_missing": optional_missing}
+    prov = stored.get("provenance") if isinstance(stored.get("provenance"), dict) else {}
+    out["provenance"] = {name: (str(prov.get(name)) if str(prov.get(name)) in PROVENANCE else "owner input")
+                         if out.get(name) not in (None, "", []) else "" for name in FIELDS}
+    out["field_limits"] = {name: TEXT_LIMITS[name] for name in TEXT_LIMITS}
+    out["rules_version"] = int(stored.get("rules_version") or 0) if scope == "campaign" else 0
+    out["rules_hash"] = str(stored.get("rules_hash") or "") if scope == "campaign" else ""
+    out["rules_saved_at"] = float(stored.get("rules_saved_at") or 0) if scope == "campaign" else 0
+    out["stale"] = False
+    out["stale_reason"] = ""
+    out["rules_status"] = "not_applicable"
+    if scope == "campaign":
+        if not stored:
+            out["rules_status"] = "not_applicable"
+        elif not out["rules_hash"] or not out["rules_version"]:
+            out["rules_status"] = "not_recorded"
+        else:
+            try:
+                cur = campaign_rules.current(key, user=ctx.uid())
+                if int(cur.get("version") or 0) != out["rules_version"] or str(cur.get("hash") or "") != out["rules_hash"]:
+                    out["stale"] = True
+                    out["rules_status"] = "stale"
+                    out["stale_reason"] = (f"Campaign rules changed after this branding profile was saved (saved version "
+                                           f"{out['rules_version']}, now version {cur.get('version')}). Review it and "
+                                           "save it again.")
+                else:
+                    out["rules_status"] = "current"
+            except Exception:  # noqa: BLE001 - a missing rule record must not stop a profile from showing
+                out["rules_status"] = "unavailable"
+                out["stale_reason"] = "Campaign rules could not be read, so freshness was not checked."
     return out
 
 
@@ -229,8 +281,15 @@ def save_profile(scope: str = "default", key: str = "", data=None) -> dict:
     settings = _clean(data or {})
     if not settings:
         raise ValueError("Choose at least one branding setting.")
+    now = time.time()
+    saved = {**settings, "updated_at": now,
+             "provenance": {name: "owner input" for name in settings if name in FIELDS}}
+    if scope == "campaign":
+        rules = campaign_rules.current(key, user=ctx.uid())
+        saved.update(rules_version=int(rules.get("version") or 0), rules_hash=str(rules.get("hash") or ""),
+                     rules_saved_at=now)
     d = _read()
-    d["profiles"][_sid(scope, key)] = {**settings, "updated_at": time.time()}
+    d["profiles"][_sid(scope, key)] = saved
     _write(d)
     return profile_view(scope, key)
 

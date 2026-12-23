@@ -137,6 +137,8 @@ def main() -> int:
                  ["tests/test_multi_account.py"]),
                 ("bulk connect links and multi-account management",
                  ["tests/test_bulk_connect.py"]),
+                ("production accounts: safety modes, adapters, publish plans, emergency stop, agent tools",
+                 ["tests/test_production_accounts.py"]),
                 ("live clips keep their footage while waiting", ["tests/test_live_buffer.py"]),
                 ("the recorder service runs ffmpeg apart from the app", ["tests/test_recorder.py"]),
                 ("a live recording carries on through an app restart", ["tests/test_recorder_restart.py"]),

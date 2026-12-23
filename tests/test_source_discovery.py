@@ -13,7 +13,7 @@ os.environ.update(DATABASE_URL="", PEAKCUT_ACCOUNTS="0", PEAKCUT_PUBLIC_URL="htt
 sys.path.insert(0, ".")
 from fastapi.testclient import TestClient  # noqa: E402
 
-from studio import auth, campaign_intel as ci, ctx, db, server, source_discovery as sd  # noqa: E402
+from studio import auth, campaign_intel as ci, config, ctx, db, server, source_discovery as sd  # noqa: E402
 
 db.init()
 fails = []
@@ -175,6 +175,67 @@ check("the Agents page shows source discovery",
       ("Source discovery" in page_text, "/api/sources/discover" in page_text), (True, True))
 check("the page shows a source error instead of the empty message",
       ("srcErr" in page_text, "src.problem" in page_text), (True, True))
+check("the Agents page has an owner form to confirm reuse rights with a required reference",
+      ("/api/sources/rights" in page_text, "agsrcrights" in page_text, "agsrc-ref" in page_text,
+       "Where permission came from (required)" in page_text, "Confirm rights" in page_text,
+       "Add where the permission came from first." in page_text, "g.sourceRights" in page_text), (True,) * 7)
+
+# ---- ranking and owner rights confirmation
+with ctx.as_user(USER):
+    ranked = sd.discover(campaign_key=KEY1, now=NOW)
+    ranks = [x.get("ranking") for x in ranked["candidates"]]
+    check("each candidate is ranked with parts and plain reasons",
+          all(isinstance(r, dict) and "score" in r and r["parts"] and r["why"] for r in ranks), True)
+    check("candidates are listed best rank first", [r["score"] for r in ranks],
+          lambda xs: xs == sorted(xs, reverse=True))
+    by_url_r = {x["canonical_url"]: x for x in ranked["candidates"]}
+    check("a duplicate source ranks lower than a new brief source",
+          by_url_r[YT1]["ranking"]["score"] < by_url_r[KICK_VID]["ranking"]["score"], True)
+    try:
+        sd.confirm_rights(KEY1, YT1, reference="", now=NOW)
+        empty_ref = "no error"
+    except ValueError as e:
+        empty_ref = str(e)
+    check("a rights confirmation needs a written reference", "where the permission came from" in empty_ref, True)
+    try:
+        sd.confirm_rights("missing-key", YT1, reference="Owner message 2026-12-20", now=NOW)
+        missing_camp = "no error"
+    except LookupError:
+        missing_camp = "not found"
+    check("a rights confirmation for an unknown campaign is refused", missing_camp, "not found")
+    rec = sd.confirm_rights(KEY1, YT1, reference="Owner message 2026-12-20", note="Synthetic confirmation", now=NOW)
+    after = sd.discover(campaign_key=KEY1, now=NOW)
+    a_url = {x["canonical_url"]: x for x in after["candidates"]}[YT1]
+    check("the confirmed source keeps the owner's reference",
+          (a_url["rights"]["state"], a_url["rights"]["can_use"], a_url["rights"]["evidence"]["reference"]),
+          ("confirmed", True, "Owner message 2026-12-20"))
+    check("the summary counts confirmed rights", after["summary"]["rights_confirmed"], 1)
+    listed = sd.rights_records(campaign_key=KEY1)
+    check("the saved rights record keeps who confirmed it and when",
+          (listed["count"], listed["records"][0]["confirmed_by"], listed["records"][0]["confirmed_at"]),
+          (1, USER, NOW))
+    check("confirming rights stores a file with a reference",
+          (config.user_dir(USER) / "source_rights.json").is_file()
+          and "Owner message" in (config.user_dir(USER) / "source_rights.json").read_text(encoding="utf-8"), True)
+r = c.post("/api/sources/rights", json={"campaign_key": KEY1, "url": TW_CLIP,
+                                         "reference": "Written approval 2026-12-21"}, headers=ORIGIN)
+check("the owner route saves a rights confirmation",
+      (r.status_code, r.json()["rights"]["url"], r.json()["rights"]["reference"]),
+      (200, TW_CLIP, "Written approval 2026-12-21"))
+check("the owner route lists confirmations", c.get("/api/sources/rights").json()["count"] >= 2, True)
+check("the owner route refuses a missing reference",
+      c.post("/api/sources/rights", json={"campaign_key": KEY1, "url": YT1, "reference": ""},
+             headers=ORIGIN).status_code, 400)
+check("the owner route refuses an unknown campaign",
+      c.post("/api/sources/rights", json={"campaign_key": "missing", "url": YT1, "reference": "x"},
+             headers=ORIGIN).status_code, 404)
+tok2 = c.post("/api/agents/tokens", json={"label": "A rights reader", "scopes": ["read"]}, headers=ORIGIN).json()["token"]
+tools2 = {t["name"]: t for t in c.get("/api/agent/v1/tools", headers={"X-Agent-Token": tok2}).json()["tools"]}
+check("the rights list tool is read only",
+      (tools2.get("sources_rights", {}).get("permission"), tools2.get("sources_rights", {}).get("changes_something")),
+      ("read", False))
+got2 = c.post("/api/agent/v1/call", json={"tool": "sources_rights", "args": {}}, headers={"X-Agent-Token": tok2})
+check("an agent can read saved rights records", (got2.status_code, got2.json()["result"]["count"] >= 2), (200, True))
 
 print()
 if fails:

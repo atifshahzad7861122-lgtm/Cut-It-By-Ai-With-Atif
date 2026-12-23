@@ -95,25 +95,59 @@ def is_demo(campaign_id: str) -> bool:
     return bool(camp and camp.get("demo"))
 
 
-def rate_for(campaign_id: str) -> float:
-    """The campaign's own pay per 1,000 views, or 0 when it has none. Demo campaigns always return 0."""
-    if not campaign_id or is_demo(campaign_id):
-        return 0.0
+def rate_details(campaign_id: str) -> dict:
+    """Where a campaign's pay per 1,000 views comes from, or 0 when no known rate is linked.
+
+    The mapping is explicit: a live Whop/custom campaign's own cpm, the streamer's selected campaign pay, a saved
+    My campaigns entry, or a saved scored campaign record. Demo campaigns always return 0. Nothing is guessed."""
+    cid = str(campaign_id or "").strip()
+    none = {"campaign_id": cid, "rate_per_1000": 0.0, "source": "no known rate"}
+    if not cid or is_demo(cid):
+        return {**none, "source": "demo campaign" if cid else "no known rate"}
     try:
         from . import whop
-        camp = whop.get_campaign(campaign_id)
+        camp = whop.get_campaign(cid)
     except Exception:  # noqa: BLE001
         camp = None
     if camp:
         try:
-            return max(0.0, float(camp.get("cpm") or 0))
+            rate = max(0.0, float(camp.get("cpm") or 0))
         except (TypeError, ValueError):
-            return 0.0
-    from . import creators
-    for c in creators.all_creators():
-        if c.get("campaign_use") == campaign_id:
-            return max(0.0, float(c.get("rate_per_1k") or 0))
-    return 0.0
+            rate = 0.0
+        if rate > 0:
+            return {"campaign_id": cid, "rate_per_1000": rate, "source": "whop or custom campaign"}
+    try:
+        from . import creators
+        for c in creators.all_creators():
+            if c.get("campaign_use") == cid:
+                rate = max(0.0, float(c.get("rate_per_1k") or 0))
+                if rate > 0:
+                    return {"campaign_id": cid, "rate_per_1000": rate, "source": "streamer campaign pay"}
+        for e in creators.lib_all():
+            if cid in (str(e.get("key") or ""), str(e.get("id") or "")):
+                rate = max(0.0, float(e.get("rate") or 0))
+                if rate > 0:
+                    return {"campaign_id": cid, "rate_per_1000": rate, "source": "My campaigns pay"}
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        from . import campaign_intel
+        for row in campaign_intel.saved(limit=200):
+            rec = row.get("record") if isinstance(row.get("record"), dict) else {}
+            key = str(row.get("key") or "")
+            rid = str(rec.get("id") or "")
+            if cid in (key, rid) or key.endswith(":" + cid):
+                rate = float(((rec.get("payout") or {}).get("rate_per_1000")) or 0)
+                if rate > 0:
+                    return {"campaign_id": cid, "rate_per_1000": rate, "source": "saved campaign record"}
+    except Exception:  # noqa: BLE001
+        pass
+    return none
+
+
+def rate_for(campaign_id: str) -> float:
+    """The campaign's own pay per 1,000 views, or 0 when it has none. Demo campaigns always return 0."""
+    return float(rate_details(campaign_id).get("rate_per_1000") or 0.0)
 
 
 def views_by_campaign() -> dict:

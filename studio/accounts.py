@@ -56,8 +56,10 @@ IG_UPLOAD = "https://rupload.facebook.com/ig-api-upload/v21.0"
 IG_SCOPES = "instagram_business_basic,instagram_business_content_publish"
 TT = "https://open.tiktokapis.com/v2"
 TT_SCOPES = "user.info.basic,video.publish"
-PLATFORM_NAMES = {"youtube": "YouTube", "instagram": "Instagram", "tiktok": "TikTok"}
-PROVIDER_NAMES = {"youtube": "google", "instagram": "instagram", "tiktok": "tiktok"}
+PLATFORM_NAMES = {"youtube": "YouTube", "instagram": "Instagram", "tiktok": "TikTok", "twitch": "Twitch"}
+PROVIDER_NAMES = {"youtube": "google", "instagram": "instagram", "tiktok": "tiktok", "twitch": "twitch"}
+TW = "https://api.twitch.tv/helix"
+TW_SCOPES = "user:read:email"
 USE_ANOTHER_ACCOUNT_STEPS = [
     "If the Google account you want is not shown, choose 'Use another account' on Google's sign-in page.",
     "If Google still uses an existing browser session, open a private window or a separate browser profile and connect again.",
@@ -287,8 +289,9 @@ def _token_field(acc: dict, name: str) -> str:
 # name -> (what the platform calls the id, what it calls the secret, .env names for both)
 APPS = {"google": ("Client ID", "Client secret", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"),
         "instagram": ("Instagram app ID", "Instagram app secret", "PEAKCUT_IG_APP_ID", "PEAKCUT_IG_APP_SECRET"),
-        "tiktok": ("Client key", "Client secret", "PEAKCUT_TIKTOK_CLIENT_KEY", "PEAKCUT_TIKTOK_CLIENT_SECRET")}
-APP_FOR = {"youtube": "google", "instagram": "instagram", "tiktok": "tiktok"}
+        "tiktok": ("Client key", "Client secret", "PEAKCUT_TIKTOK_CLIENT_KEY", "PEAKCUT_TIKTOK_CLIENT_SECRET"),
+        "twitch": ("Client ID", "Client secret", "PEAKCUT_TWITCH_CLIENT_ID", "PEAKCUT_TWITCH_CLIENT_SECRET")}
+APP_FOR = {"youtube": "google", "instagram": "instagram", "tiktok": "tiktok", "twitch": "twitch"}
 _apps_seen = {"at": None, "data": {}}
 
 
@@ -488,6 +491,9 @@ def authorization_url(platform: str, state: str, profile: bool = False, login_hi
     if platform == "instagram":
         return "https://www.instagram.com/oauth/authorize?" + urlencode({
             "client_id": cid, "redirect_uri": redirect, "response_type": "code", "scope": IG_SCOPES, "state": state})
+    if platform == "twitch":
+        return "https://id.twitch.tv/oauth2/authorize?" + urlencode({
+            "client_id": cid, "redirect_uri": redirect, "response_type": "code", "scope": TW_SCOPES, "state": state})
     return "https://www.tiktok.com/v2/auth/authorize/?" + urlencode({
         "client_key": cid, "redirect_uri": redirect, "response_type": "code", "scope": TT_SCOPES, "state": state,
         "disable_auto_auth": "1"})
@@ -511,7 +517,8 @@ def finish_code(platform: str, code: str) -> dict:
     code = (code or "").split("#")[0]           # Instagram adds "#_" to the code
     if not code:
         raise ValueError("The platform did not send a sign-in code. Try again.")
-    return {"youtube": _youtube_finish, "instagram": _instagram_finish, "tiktok": _tiktok_finish}[platform](code)
+    return {"youtube": _youtube_finish, "instagram": _instagram_finish, "tiktok": _tiktok_finish,
+            "twitch": _twitch_finish}[platform](code)
 
 
 def connect_finish(platform: str, code: str, state: str) -> dict:
@@ -737,10 +744,66 @@ def _safe_account(acc: dict) -> dict:
             "last_error": _redact(acc.get("last_error") or ""),
             "limits": limits, "daily_cap": limits.get("daily_cap"), "min_gap_min": limits.get("min_gap_min"),
             "paused": bool(acc.get("paused")),
+            "approved_for_live": bool(acc.get("approved_for_live")),
             "campaign_eligibility": {"allowlist": allowed, "all_campaigns": not allowed},
             "brand_kits": kits,
             "last_post_at": last, "last_post_text": last_t,
             "next_post_at": nxt, "next_post_text": nxt_t}
+
+
+# ------------------------------------------------------------------ Twitch (identity only; no video upload)
+def _twitch_finish(code: str) -> dict:
+    """Official Twitch OAuth code exchange and Helix channel identity, saved as one account."""
+    cid, secret = app_keys("twitch")
+    tok = _check(httpx.post("https://id.twitch.tv/oauth2/token", data={
+        "client_id": cid, "client_secret": secret, "code": code, "grant_type": "authorization_code",
+        "redirect_uri": redirect_for("twitch")}, timeout=30), "Twitch sign-in").json()
+    token = str(tok.get("access_token") or "")
+    if not token:
+        raise ValueError("Twitch did not return a sign-in token. Try again.")
+    users = _check(httpx.get(f"{TW}/users", headers={"Client-Id": cid, "Authorization": f"Bearer {token}"},
+                             timeout=30), "Reading the Twitch channel").json()
+    rows = users.get("data") or []
+    if not rows or not rows[0].get("id"):
+        raise ValueError("That Twitch sign-in has no channel.")
+    row = rows[0]
+    uid = str(row["id"])
+    login = str(row.get("login") or "")
+    name = str(row.get("display_name") or login or "Twitch channel")
+    now = time.time()
+    scope = str(tok.get("scope") or "")
+    acc = {"id": f"tw_{uid}", "platform": "twitch", "provider": "twitch", "provider_account_id": uid,
+           "name": name, "display_name": name, "handle": "@" + login if login else "", "added": now,
+           "access_token": token, "refresh_token": str(tok.get("refresh_token") or ""),
+           "scope": scope or TW_SCOPES, "scopes": [p for p in (scope or TW_SCOPES).split() if p],
+           "expires": now + int(tok.get("expires_in") or 3600) - 120,
+           "last_validated": now, "connection_status": "connected", "last_error": ""}
+    _put(acc)
+    return acc
+
+
+def _twitch_token(acc) -> str:
+    """Refresh a saved Twitch sign-in when it has expired. Keeps one account's failure local."""
+    if float(acc.get("expires") or 0) > time.time():
+        return _token_field(acc, "access_token")
+    cid, secret = app_keys("twitch")
+    try:
+        tok = _check(httpx.post("https://id.twitch.tv/oauth2/token", data={
+            "client_id": cid, "client_secret": secret, "grant_type": "refresh_token",
+            "refresh_token": _token_field(acc, "refresh_token")}, timeout=30), "Refreshing the Twitch sign-in").json()
+    except Exception as e:  # mark only this connection; other accounts keep working
+        acc.update(needs_reconnect=True, connection_status="needs_reconnect", last_error=_redact(e))
+        try:
+            _put(acc)
+        except Exception:  # noqa: BLE001
+            pass
+        raise
+    now = time.time()
+    acc.update(access_token=tok["access_token"], refresh_token=tok.get("refresh_token") or acc.get("refresh_token"),
+               expires=now + int(tok.get("expires_in") or 3600) - 120, last_refresh_at=now, last_validated=now,
+               needs_reconnect=False, connection_status="connected", last_error="")
+    _put(acc)
+    return tok["access_token"]
 
 
 def _youtube_exchange(code: str, profile: bool = False) -> dict:
@@ -819,6 +882,8 @@ def set_limits(aid: str, daily_cap=None, min_gap_min=None) -> dict:
     def _val(v, lo, hi, name):
         if v is None or v == "":
             return None
+        if isinstance(v, float) and not v.is_integer():
+            raise ValueError(f"{name} must be a whole number.")
         try:
             n = int(v)
         except (TypeError, ValueError):
@@ -877,6 +942,23 @@ def set_paused(aid: str, paused: bool) -> dict:
         return _safe_account(acc)
 
 
+def set_approved(aid: str, approved: bool) -> dict:
+    """Mark one account as approved for live publishing (used by the stricter safety modes)."""
+    with _lock:
+        items = _all()
+        acc = next((a for a in items if a.get("id") == aid), None)
+        if not acc:
+            raise LookupError(aid)
+        acc["approved_for_live"] = bool(approved)
+        _write("accounts.json", items)
+    try:
+        from . import events
+        events.emit("account_live_approval_changed", user_id=ctx.uid(), detail=f"Account {aid}: approved_for_live={bool(approved)}")
+    except Exception:  # noqa: BLE001 - audit must not block the approval change
+        pass
+    return _safe_account(acc)
+
+
 def bulk_update(account_ids, action: str, daily_cap=None, min_gap_min=None, campaigns=None, paused=None) -> dict:
     """Change several accounts in one owner request. Each account keeps its own tokens and settings."""
     if isinstance(account_ids, str):
@@ -885,7 +967,7 @@ def bulk_update(account_ids, action: str, daily_cap=None, min_gap_min=None, camp
     if not ids:
         raise ValueError("Pick at least one account.")
     action = str(action or "").strip().lower()
-    if action not in ("limits", "eligibility", "pause", "resume", "disconnect"):
+    if action not in ("limits", "eligibility", "pause", "resume", "disconnect", "approve_live", "unapprove_live"):
         raise ValueError("Unknown bulk action.")
     updated, missing = [], []
     if action == "limits":
@@ -905,6 +987,13 @@ def bulk_update(account_ids, action: str, daily_cap=None, min_gap_min=None, camp
         for aid in ids:
             try:
                 updated.append(set_paused(aid, want))
+            except LookupError:
+                missing.append(aid)
+    elif action in ("approve_live", "unapprove_live"):
+        want = action == "approve_live"
+        for aid in ids:
+            try:
+                updated.append(set_approved(aid, want))
             except LookupError:
                 missing.append(aid)
     else:
@@ -968,6 +1057,12 @@ def disconnect(aid: str, revoke: bool = False) -> dict:
                     cid, secret = app_keys("tiktok")
                     httpx.post(f"{TT}/oauth/revoke/", data={"client_key": cid, "client_secret": secret,
                                                                   "token": token}, timeout=15)
+                    revoked = True
+                elif acc.get("platform") == "twitch" and acc.get("access_token"):
+                    token = _token_field(acc, "access_token")
+                    cid, _ = app_keys("twitch")
+                    httpx.post("https://id.twitch.tv/oauth2/revoke", data={"client_id": cid, "token": token},
+                               timeout=15)
                     revoked = True
             except Exception:  # noqa: BLE001 - local disconnect still happens; never expose token errors
                 revoked = False
@@ -1078,7 +1173,7 @@ def _put(acc):
         old = next((a for a in _all() if a["id"] == acc.get("id")), None)
         if old:
             # Reconnecting the same identity refreshes tokens and metadata but keeps owner settings and links.
-            for k in ("limits", "allowed_campaigns", "brand_kits", "added", "paused"):
+            for k in ("limits", "allowed_campaigns", "brand_kits", "added", "paused", "approved_for_live"):
                 if k in old and k not in acc:
                     acc[k] = old[k]
             if old.get("detail") and not acc.get("detail"):

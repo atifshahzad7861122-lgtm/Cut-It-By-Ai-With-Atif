@@ -573,6 +573,24 @@ a.ai-link{text-decoration:none}
 .clrow{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:#fff}
 .clrow .cltx{flex:1;min-width:180px}.clrow .cltx b{display:block;font-size:13px;color:var(--text)}.clrow .cltx span{display:block;font-size:12px;color:var(--faint)}
 .clrow .btn.ghost{color:var(--dim)}.clrow .btn.ghost:hover{color:var(--bad);background:var(--bad-soft)}
+.pp-list{display:flex;flex-direction:column;gap:8px}
+.pp-item{display:flex;gap:12px;align-items:center;flex-wrap:wrap;width:100%;padding:11px 12px;border:1px solid var(--line);border-radius:10px;background:#fff;color:var(--text);font:inherit;font-size:13px;text-align:left;cursor:pointer;transition:background-color .15s ease,border-color .15s ease}
+.pp-item:hover{background:var(--muted)}
+.pp-item.on{border-color:var(--brand);background:var(--brand-soft)}
+.pp-main,.pp-tx{flex:1;min-width:180px}
+.pp-item b,.pp-row b,.pp-head b{display:block;font-size:13.5px;color:var(--text)}
+.pp-item span,.pp-head span,.pp-row small{display:block;font-size:12px;color:var(--dim);line-height:1.45;overflow-wrap:anywhere}
+.pp-detail{display:grid;gap:16px;margin-top:14px;padding:16px;border:1px solid var(--line);border-radius:var(--r-lg);background:#fff}
+.pp-head{display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap}
+.pp-detail h3{font-size:13px;color:var(--brand-ink);margin-bottom:8px}
+.pp-detail .sub{margin:0}
+.pp-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:8px}
+.pp-stat{padding:10px 12px;border-radius:10px;background:var(--muted);font-size:12px;color:var(--dim)}
+.pp-stat b{display:block;font-size:18px;color:var(--brand-ink);font-variant-numeric:tabular-nums}
+.pp-listbox{display:grid;gap:8px}
+.pp-row{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:#fff}
+html[data-theme="dark"] .pp-item,html[data-theme="dark"] .pp-detail,html[data-theme="dark"] .pp-row{background:var(--bg);color:var(--text);border-color:var(--line-2)}
+html[data-theme="dark"] .pp-item.on{background:var(--brand-soft)}
 .accpick{flex:none;width:16px;height:16px;accent-color:var(--brand);cursor:pointer}
 .accpaused{font-size:11px;font-weight:600;color:var(--bad);background:var(--bad-soft);border-radius:999px;padding:1px 8px}
 .filterbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0 0 12px}
@@ -4556,7 +4574,7 @@ function fromPath(path) {
   const sty = path.match(/^\/app\/styles(?:\/([\w-]{1,40}))?\/?$/);       // the list, a new style, or one being edited
   if (sty) return ["styles", sty[1] || ""];
   if (/^\/app\/(settings\/ai|usage)\/?$/.test(path)) return ["usage"];      // where the key and AI usage used to be
-  const st = path.match(/^\/app\/settings(?:\/(profile|security|apps|appearance|speech|storage|updates|app))?\/?$/);
+  const st = path.match(/^\/app\/settings(?:\/(profile|security|apps|plans|appearance|speech|storage|updates|app))?\/?$/);
   if (st) return ["settings", st[1] || null];
   if (/^\/app\/live\/mine\/?$/.test(path)) return ["discover", "mine"];
   const cpm = path.match(/^\/app\/campaigns\/([\w-]{1,40})\/?$/);
@@ -6948,6 +6966,7 @@ const setTabs = () => [
   ...(S.status.accounts === false ? [] : [["profile", "Profile", "user", "Your name, email and how you sign in"],
                                           ["security", "Security", "lock", "Password and signing out"]]),
   ["apps", "Connected apps", "plug", "Where your clips get posted"],
+  ["plans", "Publish plans", "send", "Plans, approvals and posting results"],
   ["appearance", "Appearance", "sun", "Lucent, light or dark theme"],
   ...(S.status.user?.is_admin ? [["speech", "Speech models", "chat", "The languages Cut it by Ai With Atif can hear"],
                                  ["storage", "Storage", "folder", "Where videos and clips are kept"],
@@ -7049,6 +7068,76 @@ async function drawSettings() {
             : `<div class="row" style="margin-top:16px"><button class="btn" data-act="storchange">Change folder</button></div>`}</section>${driveCard(dr)}`;
     }
 
+    if (tab === "plans") {
+      const res = await api("/api/publish-plans").catch(e => ({__err: e.message}));
+      if (res.__err) { body.innerHTML = `<section class="set-sec"><h2>Publish plans</h2><p class="warnline">${esc(res.__err)}</p></section>`; return; }
+      const plans = res.plans || [];
+      if (S.planId && !plans.some(p => p.id === S.planId)) S.planId = "";
+      if (!S.planId) S.planId = plans[0]?.id || "";
+      let plan = null, planErr = "", approval = null;
+      if (S.planId) {
+        try {
+          plan = await api(`/api/publish-plans/${encodeURIComponent(S.planId)}`);
+          if (plan.approval_id) {
+            const ar = await api("/api/approvals").catch(() => ({approvals: []}));
+            approval = (ar.approvals || []).find(a => a.id === plan.approval_id) || null;
+          }
+        } catch (e) { planErr = e.message; }
+      }
+      const STATE_LABEL = {ready:"Ready", awaiting_approval:"Waiting for approval", executing:"Posting started", blocked:"Blocked", completed:"Completed", partial:"Partly posted", failed:"Failed", scheduled:"Scheduled", running:"Running", dry_run:"Dry run"};
+      const statePill = st => `<span class="pill ${st === "completed" ? "ok" : ["blocked", "failed"].includes(st) ? "bad" : ["awaiting_approval", "partial"].includes(st) ? "warn" : ""}">${esc(STATE_LABEL[st] || st || "Unknown")}</span>`;
+      const PLAT = {youtube:"YouTube", instagram:"Instagram", tiktok:"TikTok", twitch:"Twitch"};
+      const accName = id => { const a = (S.accounts || []).find(x => x.id === id); return a && a.name ? `${a.name} (${id})` : id; };
+      const listHtml = plans.length ? `<div class="pp-list" id="pp_list">${plans.map(p => `<button type="button" class="pp-item pp-plan ${p.id === S.planId ? "on" : ""}" data-act="ppopen" data-id="${esc(p.id)}" data-plan-id="${esc(p.id)}" data-state="${esc(p.state)}">
+          <span class="pp-main"><b>${esc(p.title || "Untitled clip")}</b><span>${esc(p.id)} · ${esc(when(p.created_at))} · ${esc(p.target_count)} target${p.target_count === 1 ? "" : "s"} · ${esc(p.skipped_count)} skipped</span></span>
+          ${statePill(p.state)}</button>`).join("")}</div>`
+        : `<p class="sub">No publish plans yet. Plans appear here after the dashboard or an agent creates one.</p>`;
+      let detailHtml = `<p class="sub">Select a plan to see its targets, skipped reasons, approval and posting results.</p>`;
+      if (planErr) detailHtml = `<p class="warnline">${esc(planErr)}</p>`;
+      else if (plan) {
+        const c = plan.counts || {};
+        const stats = [["Total targets", c.total || 0], ["Eligible", c.eligible || 0], ["Skipped", c.skipped || 0], ["Scheduled", c.scheduled || 0], ["Running", c.running || 0], ["Successful", c.successful || 0], ["Failed", c.failed || 0]];
+        if (c.held) stats.push(["Held", c.held]);
+        if (c.retrying) stats.push(["Retrying", c.retrying]);
+        if (c.duplicate) stats.push(["Duplicates", c.duplicate]);
+        const targets = plan.targets || [], skipped = plan.skipped || [], jobs = plan.jobs || [];
+        const targetRows = targets.length ? targets.map(t => `<div class="pp-row pp-target" data-account-id="${esc(t.account_id)}" data-platform="${esc(t.platform || "")}">
+            <div class="pp-tx"><b>${esc(PLAT[t.platform] || t.platform || "Account")} · ${esc(accName(t.account_id))}</b>
+            <small>Account ${esc(t.account_id)} · Visibility: ${esc(t.visibility || "server default")} · ${t.scheduled_at ? "Scheduled for " + esc(when(t.scheduled_at)) : "As soon as possible"}</small></div></div>`).join("")
+          : `<p class="sub">No target is currently eligible in this plan.</p>`;
+        const skipRows = skipped.length ? skipped.map(s => `<div class="pp-row pp-skip" data-account-id="${esc(s.account_id)}" data-reason-code="${esc(s.reason_code || "")}">
+            <div class="pp-tx"><b>${esc(PLAT[s.platform] || s.platform || "Account")} · ${esc(accName(s.account_id))} <span class="pill">${esc(s.reason_code || "SKIPPED")}</span></b>
+            <small>${esc(s.reason || "This target was skipped.")}${s.category ? " · " + esc(s.category) : ""}</small></div></div>`).join("")
+          : `<p class="sub">No targets were skipped.</p>`;
+        const jobRows = jobs.length ? jobs.map(j => `<div class="pp-row pp-job" data-account-id="${esc(j.account_id)}" data-state="${esc(j.state || "")}">
+            <div class="pp-tx"><b>${esc(PLAT[j.platform] || j.platform || "Account")} · ${esc(accName(j.account_id))} ${statePill(j.state)}</b>
+            <small>Post ${esc(j.post_id || "not queued")}${j.due_at ? " · " + esc(when(j.due_at)) : ""}${j.visibility ? " · " + esc(j.visibility) : ""}${j.error_code ? " · " + esc(j.error_code) : ""}${j.error ? ": " + esc(j.error) : ""}</small>
+            ${j.url ? `<small><a class="lnk" href="${esc(j.url)}" target="_blank" rel="noopener">${esc(j.url)}</a></small>` : ""}</div></div>`).join("")
+          : `<p class="sub">No post has been queued from this plan yet.</p>`;
+        let approvalHtml = "";
+        if (!plan.requires_approval) approvalHtml = `<p class="sub">No approval is required for this plan.</p>`;
+        else if (!plan.approval_id) approvalHtml = `<p class="sub">Approval is required. No approval request has been made yet.</p>`;
+        else {
+          const AL = {waiting:"Waiting for your approval", approved:"Approved", rejected:"Rejected", expired:"Expired", withdrawn:"Withdrawn"};
+          const ap = approval;
+          approvalHtml = `<p class="sub">Approval request <code>${esc(plan.approval_id)}</code>${ap ? ` · <span class="pill ${ap.state === "approved" ? "ok" : ap.state === "rejected" ? "bad" : "warn"}">${esc(AL[ap.state] || ap.state)}</span>` : " · not found in the recent approval list."}</p>
+            ${ap ? `<p class="sub">${ap.can_publish ? "The clip can be posted now." : "The clip cannot be posted yet."}${ap.still_matches === false ? " The clip or campaign rules changed after approval." : ""}${ap.artifact_reason ? " " + esc(ap.artifact_reason) : ""}${ap.rules_reason ? " " + esc(ap.rules_reason) : ""}${ap.brand_kit_reason ? " " + esc(ap.brand_kit_reason) : ""}${ap.note ? " Note: " + esc(ap.note) : ""}</p>` : ""}`;
+        }
+        detailHtml = `<div class="pp-detail" id="pp_detail" data-plan-id="${esc(plan.id)}" data-state="${esc(plan.state)}">
+          <div class="pp-head"><div class="pp-tx"><b>${esc(plan.title || "Untitled clip")}</b><span>Plan ${esc(plan.id)} · Job ${esc(plan.job_id)} · Clip ${esc(plan.clip_id)} · Created ${esc(when(plan.created_at))}</span></div>
+            <div class="row"><button class="btn sm ghost" type="button" data-act="pprefresh">${ic("clock")}Refresh</button><button class="btn sm" type="button" data-act="ppcheck" data-id="${esc(plan.id)}">${ic("check")}Check again</button></div></div>
+          <div class="row" style="gap:8px;flex-wrap:wrap">${statePill(plan.state)}${plan.partial_success ? `<span class="pill warn">Partly posted: one or more targets failed</span>` : ""}</div>
+          <div class="pp-grid">${stats.map(([label, n]) => `<div class="pp-stat"><b>${esc(n)}</b>${esc(label)}</div>`).join("")}</div>
+          <section id="pp_approval"><h3>Approval</h3>${approvalHtml}</section>
+          <section id="pp_targets"><h3>Targets in this plan (${targets.length})</h3><div class="pp-listbox">${targetRows}</div></section>
+          <section id="pp_skips"><h3>Skipped targets (${skipped.length})</h3><div class="pp-listbox">${skipRows}</div></section>
+          <section id="pp_jobs"><h3>Posting results (${jobs.length})</h3><div class="pp-listbox">${jobRows}</div></section>
+        </div>`;
+      }
+      body.innerHTML = `<section class="set-sec"><h2>Publish plans</h2>
+        <p class="help">Check each plan before anything goes out: which accounts it can post to, which accounts were skipped and why, whether the clip is approved, and how each queued post is doing. This page only reads and checks plans; it does not post anything.</p>
+        ${listHtml}${detailHtml}</section>`;
+    }
     if (tab === "appearance") {
       const curPref = ThemeManager.getPreference(), resTheme = ThemeManager.getResolvedTheme();
       body.innerHTML = `<section class="set-sec"><h2>Appearance &amp; Theme</h2>
@@ -7070,6 +7159,9 @@ async function drawSettings() {
     }
     if (tab === "apps") {
       const conn = S.accounts || [];
+      const capResp = await api("/api/platform-capabilities").catch(() => ({platforms: {}}));
+      const caps = capResp.platforms || {};
+      const pubStopped = !!(S.status.publishing && S.status.publishing.stopped);
       const linksResp = await api("/api/connect-links").catch(() => ({links: []}));
       const links = linksResp.links || [];
       const af = S.accFilter || {};
@@ -7081,7 +7173,7 @@ async function drawSettings() {
         if (af.scope && !(a.scopes || []).includes(af.scope)) return false;
         return true;
       });
-      const PFN = {youtube: "YouTube", instagram: "Instagram", tiktok: "TikTok"};
+      const PFN = {youtube: "YouTube", instagram: "Instagram", tiktok: "TikTok", twitch: "Twitch"};
       const app = (key, name, logo, bg, desc, action, list) => `<div class="appcard"><span class="applogo" style="background:${bg}">${logo}</span>
           <div class="apptx"><b>${name}</b><span>${desc}</span>${list}</div><div class="appact">${action}</div></div>`;
       const mine = plat => shown.filter(a => (a.platform || a.label || "").toLowerCase().includes(plat));
@@ -7091,9 +7183,13 @@ async function drawSettings() {
         const el = (elig.allowlist && elig.allowlist.length) ? elig.allowlist.join(", ") : "all campaigns";
         const kits = (a.brand_kits || []).map(k => `${k.id}:${k.status}`).join(", ") || "none";
         const pill = st === "connected" ? `<span class="pill ok"><i></i>Connected</span>` : `<span class="pill"><i></i>${esc(st)}</span>`;
+        const capLabels = {upload_video: "Video upload", publish_reels: "Reels", publish_video: "Video post", channel_metadata: "Channel info", live_clip_creation: "Live clips", professional_accounts_only: "Professional only", public_posting_requires_approval: "Public needs approval", status: "Status"};
+        const capList = Object.entries(caps[a.platform] || {}).filter(([, v]) => v === true).map(([k]) => capLabels[k]).filter(Boolean);
+        const capBadges = capList.map(x => `<span class="pill">${esc(x)}</span>`).join(" ");
         return `<div class="accrow"><input class="accpick" type="checkbox" data-accpick value="${esc(a.id)}" aria-label="Select ${esc(a.name)}">
           <span class="accav" aria-hidden="true">${esc((a.name || "?").replace(/^@/, "").charAt(0))}</span>
-          <div class="acctx"><b>${esc(a.name)}${a.paused ? ` <span class="accpaused">Paused</span>` : ""}</b>
+          <div class="acctx"><b>${esc(a.name)}${a.paused ? ` <span class="accpaused">Paused</span>` : ""}${a.approved_for_live ? ` <span class="pill ok">Approved for live</span>` : ""}</b>
+            <span>Capabilities: ${capBadges || "none listed"}</span>
             <span>${esc(a.label || a.platform || "")}${a.provider_account_id ? " · ID " + esc(a.provider_account_id) : ""}${a.handle ? " · " + esc(a.handle) : ""}</span>
             <span>OAuth: ${esc(a.oauth_status || st)} · Permissions: ${esc((a.scopes || []).length ? (a.scopes || []).join(", ") : "not reported")}</span>
             <span>Last checked: ${esc(a.last_validated_text || "not yet")} · Daily cap: ${esc(lim.daily_cap ?? "server default")} · Min gap: ${esc(lim.min_gap_min ?? "none")} min</span>
@@ -7102,6 +7198,7 @@ async function drawSettings() {
             ${a.last_error ? `<span class="warnline">${esc(a.last_error)}</span>` : ""}</div>
           ${pill}
           <button class="btn sm ghost" data-act="accpause" data-id="${esc(a.id)}" data-v="${a.paused ? "0" : "1"}">${a.paused ? "Resume" : "Pause"}</button>
+          <button class="btn sm ghost" data-act="accapprove" data-id="${esc(a.id)}" data-v="${a.approved_for_live ? "0" : "1"}">${a.approved_for_live ? "Remove live approval" : "Approve for live"}</button>
           <button class="btn sm ghost" data-act="acclimits" data-id="${esc(a.id)}">Limits</button>
           <button class="btn sm ghost" data-act="accelig" data-id="${esc(a.id)}">Campaigns</button>
           <button class="btn sm ghost" data-act="accrevoke" data-id="${esc(a.id)}">Disconnect &amp; revoke</button>
@@ -7120,12 +7217,17 @@ async function drawSettings() {
             ${st === "active" && l.url ? `<button class="btn sm" data-act="copytext" data-t="${esc(l.url)}">${ic("copy")}Copy link</button>` : ""}
             ${st !== "revoked" ? `<button class="btn sm ghost" data-act="clrevoke" data-id="${esc(l.id)}">Turn off</button>` : ""}</div>`;
       }).join("");
+      const stopBox = `<div class="appsetup" style="margin:0 0 12px">
+          <b>Publishing control</b>
+          <p class="sub">Emergency stop holds every waiting post and refuses new queue entries. Running uploads are not interrupted and no post is deleted.</p>
+          ${pubStopped ? `<p class="warnline">Emergency stop is ON. ${esc(S.status.publishing?.by ? "Started by " + S.status.publishing.by + "." : "")}</p><button class="btn sm primary" data-act="pubresume">Resume publishing</button>`
+            : `<button class="btn sm" data-act="pubstop">Stop all publishing</button>`}</div>`;
       const bulkLinks = `<div class="appsetup" style="margin:0 0 16px">
           <b>Bulk connect link</b>
           <p class="sub">One link for many accounts. Make the link, open it on the computer or phone where your accounts are already signed in, and press Connect on each platform for each account. The link works without signing in to this dashboard. It contains no passwords or app secrets.</p>
           <div class="clform">
             <input id="cl_label" type="text" maxlength="80" placeholder="Link name (for example: Team phones)" aria-label="Link name">
-            ${["youtube","instagram","tiktok"].map(p => { const okp = me.is_admin || (S.status.open || {})[p]; return `<label><input type="checkbox" data-clplat value="${p}" ${okp ? "checked" : "disabled"}>${PFN[p]}${okp ? "" : " (admin only while kept to testers)"}</label>`; }).join("")}
+            ${["youtube","instagram","tiktok","twitch"].map(p => { const okp = me.is_admin || (S.status.open || {})[p]; return `<label><input type="checkbox" data-clplat value="${p}" ${okp ? "checked" : "disabled"}>${PFN[p]}${okp ? "" : " (admin only while kept to testers)"}</label>`; }).join("")}
             <label>Expires in <select id="cl_hours" aria-label="Link expiry"><option value="1">1 hour</option><option value="24" selected>24 hours</option><option value="72">3 days</option><option value="168">7 days</option></select></label>
             <label>Limit <input id="cl_max" type="number" min="1" max="500" value="100" aria-label="Account limit"> accounts</label>
             <button class="btn primary" data-act="clcreate">${ic("plus")}Make link</button>
@@ -7135,7 +7237,7 @@ async function drawSettings() {
         </div>`;
       const filterBar = conn.length ? `<div class="filterbar">
           <span class="sub">Show:</span>
-          <select id="acc_platform" aria-label="Filter by platform"><option value="">All platforms</option>${["youtube","instagram","tiktok"].map(p => `<option value="${p}" ${af.platform === p ? "selected" : ""}>${PFN[p]}</option>`).join("")}</select>
+          <select id="acc_platform" aria-label="Filter by platform"><option value="">All platforms</option>${["youtube","instagram","tiktok","twitch"].map(p => `<option value="${p}" ${af.platform === p ? "selected" : ""}>${PFN[p]}</option>`).join("")}</select>
           <select id="acc_status" aria-label="Filter by status"><option value="">All statuses</option><option value="connected" ${af.status === "connected" ? "selected" : ""}>Connected</option><option value="needs_reconnect" ${af.status === "needs_reconnect" ? "selected" : ""}>Needs reconnect</option><option value="connection_expired" ${af.status === "connection_expired" ? "selected" : ""}>Connection expired</option><option value="paused" ${af.status === "paused" ? "selected" : ""}>Paused</option></select>
           <select id="acc_scope" aria-label="Filter by permission"><option value="">Any permission</option>${scopeOpts.map(s => `<option value="${esc(s)}" ${af.scope === s ? "selected" : ""}>${esc(s)}</option>`).join("")}</select>
           <button class="btn sm" data-act="accapply">Apply</button>
@@ -7154,6 +7256,7 @@ async function drawSettings() {
       const yt = '<svg viewBox="0 0 28 20" aria-hidden="true"><path fill="#FF0000" d="M27.4 3.12A3.52 3.52 0 0 0 24.92.64C22.73 0 14 0 14 0S5.27 0 3.08.64A3.52 3.52 0 0 0 .6 3.12C0 5.33 0 10 0 10s0 4.67.6 6.88a3.52 3.52 0 0 0 2.48 2.48C5.27 20 14 20 14 20s8.73 0 10.92-.64a3.52 3.52 0 0 0 2.48-2.48C28 14.67 28 10 28 10s0-4.67-.6-6.88z"/><path fill="#fff" d="M11.2 14.29 18.47 10 11.2 5.71z"/></svg>';
       const ig = '<svg viewBox="0 0 24 24" aria-hidden="true"><defs><radialGradient id="pcIgGrad" cx="28%" cy="108%" r="140%"><stop offset="0" stop-color="#FFDD55"/><stop offset=".1" stop-color="#FFDD55"/><stop offset=".5" stop-color="#FF543E"/><stop offset=".7" stop-color="#C837AB"/><stop offset="1" stop-color="#3771C8"/></radialGradient></defs><path fill="url(#pcIgGrad)" d="M12 2.16c3.2 0 3.58.01 4.85.07 1.17.05 1.8.25 2.23.41.56.22.96.48 1.38.9.42.42.68.82.9 1.38.16.42.36 1.06.41 2.23.06 1.27.07 1.65.07 4.85s-.01 3.58-.07 4.85c-.05 1.17-.25 1.8-.41 2.23a3.7 3.7 0 0 1-.9 1.38c-.42.42-.82.68-1.38.9-.42.16-1.06.36-2.23.41-1.27.06-1.65.07-4.85.07s-3.58-.01-4.85-.07c-1.17-.05-1.8-.25-2.23-.41a3.7 3.7 0 0 1-1.38-.9 3.7 3.7 0 0 1-.9-1.38c-.16-.42-.36-1.06-.41-2.23C2.17 15.58 2.16 15.2 2.16 12s.01-3.58.07-4.85c.05-1.17.25-1.8.41-2.23.22-.56.48-.96.9-1.38.42-.42.82-.68 1.38-.9.42-.16 1.06-.36 2.23-.41C8.42 2.17 8.8 2.16 12 2.16zM12 5.84a6.16 6.16 0 1 0 0 12.32 6.16 6.16 0 0 0 0-12.32zm0 10.16a4 4 0 1 1 0-8 4 4 0 0 1 0 8zm6.4-11.85a1.44 1.44 0 1 0 0 2.88 1.44 1.44 0 0 0 0-2.88z"/></svg>';
       const tt = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#25F4EE" transform="translate(-.7 -.7)" d="M19.59 6.69a4.83 4.83 0 0 1-3.77-4.25V2h-3.45v13.67a2.89 2.89 0 0 1-5.2 1.74 2.89 2.89 0 0 1 2.31-4.64c.3 0 .59.04.86.13v-3.5a6.37 6.37 0 0 0-.86-.05A6.34 6.34 0 0 0 3.15 15.7a6.34 6.34 0 0 0 10.86 4.43 6.3 6.3 0 0 0 1.81-4.43V8.73a8.2 8.2 0 0 0 4.77 1.52V6.8a4.85 4.85 0 0 1-1-.11z"/><path fill="#FE2C55" transform="translate(.7 .7)" d="M19.59 6.69a4.83 4.83 0 0 1-3.77-4.25V2h-3.45v13.67a2.89 2.89 0 0 1-5.2 1.74 2.89 2.89 0 0 1 2.31-4.64c.3 0 .59.04.86.13v-3.5a6.37 6.37 0 0 0-.86-.05A6.34 6.34 0 0 0 3.15 15.7a6.34 6.34 0 0 0 10.86 4.43 6.3 6.3 0 0 0 1.81-4.43V8.73a8.2 8.2 0 0 0 4.77 1.52V6.8a4.85 4.85 0 0 1-1-.11z"/><path fill="#000" d="M19.59 6.69a4.83 4.83 0 0 1-3.77-4.25V2h-3.45v13.67a2.89 2.89 0 0 1-5.2 1.74 2.89 2.89 0 0 1 2.31-4.64c.3 0 .59.04.86.13v-3.5a6.37 6.37 0 0 0-.86-.05A6.34 6.34 0 0 0 3.15 15.7a6.34 6.34 0 0 0 10.86 4.43 6.3 6.3 0 0 0 1.81-4.43V8.73a8.2 8.2 0 0 0 4.77 1.52V6.8a4.85 4.85 0 0 1-1-.11z"/></svg>';
+      const twLogo = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#9146FF" d="M4.3 2 2 6.5v15h5.2V24h3l2.6-2.5h4.3L22 16.7V2H4.3zm15.8 13.6-3 3h-4.8l-2.6 2.5v-2.5H5.6V3.9h14.5v11.7zM15.7 7.1h1.9v5.4h-1.9V7.1zm-5 0h1.9v5.4h-1.9V7.1z"/></svg>';
       const ok = S.status.connect || {}, admin = me.is_admin;
       const setup = admin ? await api("/api/apps").catch(() => null) : null;
       const GUIDE = {
@@ -7170,7 +7273,11 @@ async function drawSettings() {
         tiktok: ["https://developers.tiktok.com/apps", "TikTok for Developers",
           ["Create an app and add <b>Login Kit</b> and <b>Content Posting API</b> with Direct Post turned on.",
            "Add the address below as a redirect URI, with the scopes <b>user.info.basic</b> and <b>video.publish</b>.", "Paste the Client key and Client secret here."],
-          "Until TikTok reviews your app, clips are posted as private: only the account owner sees them."]};
+          "Until TikTok reviews your app, clips are posted as private: only the account owner sees them."],
+        twitch: ["https://dev.twitch.tv/console/apps", "Twitch Developer Console",
+          ["Create an application and copy its <b>Client ID</b> and <b>Client Secret</b>.",
+           "Add the address below as an <b>OAuth Redirect URL</b>.", "Paste the Client ID and Client secret here."],
+          "Twitch connects your channel identity and live clips only. This server does not upload videos to Twitch."]};
       const card = (pf, name, logo, bg, desc) => {
         const accs = mine(pf), st = setup?.[pf], open = S.setupOpen === pf, g = GUIDE[pf];
         const act = (ok[pf] ? `<a class="btn sm primary" href="/oauth/${pf}/start">${ic("plus")}${accs.length ? "Connect another account" : "Connect"}</a>`
@@ -7207,11 +7314,12 @@ async function drawSettings() {
           <p class="sub"><b>Use another account:</b> ${esc((pending.use_another_account_steps || []).join(" "))} A separate browser profile or private window can also help.</p>
         </div>` : (pendErr ? `<p class="warnline">${esc(pendErr)}</p>` : "");
       body.innerHTML = `<section class="set-sec"><h2>Connected apps</h2>${postSoon() ? soonBox() : ""}${pendHtml}<p class="help"${postSoon() ? " hidden" : ""}>Connect the accounts Cut it by Ai With Atif posts clips to: press Connect another account, sign in on the platform's own page, and you're back here. Cut it by Ai With Atif never sees your passwords. Then pick which accounts each streamer posts to, in that creator's Setup.</p>
-        ${bulkLinks}${filterBar}
+        ${stopBox}${bulkLinks}${filterBar}
         <div class="apps">
           ${card("youtube", "YouTube", yt, "#FF0000", "Post clips to your channel as Shorts.")}
           ${card("instagram", "Instagram", ig, "linear-gradient(45deg,#F58529,#DD2A7B,#8134AF)", "Post clips as Reels. Needs a Creator or Business account.")}
           ${card("tiktok", "TikTok", tt, "#000", "Post clips straight to your TikTok.")}
+          ${card("twitch", "Twitch", twLogo, "#9146FF", "Connect your Twitch channel identity. Channel info and live clips only; no video upload.")}
         </div></section>`;
     }
   } catch (e) { body.innerHTML = `<div class="set-load">${esc(e.message)}</div>`; }
@@ -9118,6 +9226,13 @@ document.addEventListener("click", async e => {
       await send("/api/apps", {platform: d.p, client_id: $("#app_id").value, client_secret: $("#app_secret").value, config_id: $("#app_config")?.value ?? null, open: $("#app_open")?.checked ?? null}, "PUT");
       S.setupOpen = ""; S.status = await api("/api/status"); toast("Saved. People can connect now.", "ok"); return drawSettings();
     }
+    if (a === "ppopen") { S.planId = d.id; return drawSettings(); }
+    if (a === "pprefresh") return drawSettings();
+    if (a === "ppcheck") {
+      b.disabled = true;
+      try { await send(`/api/publish-plans/${encodeURIComponent(d.id)}/validate`, {}); toast("Plan checked again.", "ok"); return drawSettings(); }
+      catch (err) { b.disabled = false; throw err; }
+    }
     if (a === "clcreate") {
       const platforms = $$("[data-clplat]:checked").map(i => i.value);
       if (!platforms.length) return toast("Tick at least one platform for the link.", "bad");
@@ -9143,6 +9258,20 @@ document.addEventListener("click", async e => {
       await send("/api/accounts/bulk", {action: d.v === "1" ? "pause" : "resume", account_ids: [d.id]});
       toast(d.v === "1" ? "Account paused. It will not post until resumed." : "Account resumed.", "ok");
       await tick(); return drawSettings();
+    }
+    if (a === "accapprove") {
+      await send(`/api/accounts/${encodeURIComponent(d.id)}/approved`, {approved: d.v === "1"}, "PUT");
+      toast(d.v === "1" ? "Account approved for live." : "Live approval removed.", "ok");
+      await tick(); return drawSettings();
+    }
+    if (a === "pubstop") {
+      if (!await ask("Stop all publishing?", "Every waiting post is held and no new post can be queued until you resume. Running uploads are not interrupted.", "Stop publishing", true)) return;
+      await send("/api/publishing/stop", {}); toast("Publishing stopped. Waiting posts are held.", "ok");
+      S.status = await api("/api/status"); await tick(); return drawSettings();
+    }
+    if (a === "pubresume") {
+      await send("/api/publishing/resume", {}); toast("Publishing resumed. Held posts are back in the queue.", "ok");
+      S.status = await api("/api/status"); await tick(); return drawSettings();
     }
     if (a === "accbulk") {
       const ids = $$("[data-accpick]:checked").map(i => i.value);

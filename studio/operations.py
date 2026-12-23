@@ -12,6 +12,10 @@ from pathlib import Path
 from . import config, ctx, opslog
 
 _lock = threading.RLock()
+STALE_RUN_SECONDS = 6 * 3600
+ALERT_REPEAT_SECONDS = 24 * 3600
+ALERT_KINDS = ("publish_unknown", "approvals", "run_start", "queue_blocked", "connect_account",
+               "account_expired", "run_stale")
 
 
 def _iso(ts: float) -> str:
@@ -62,8 +66,9 @@ def _saved_campaigns(user: str, limit: int = 20) -> list:
 
 def status(user: str = None) -> dict:
     """One operations read: waiting gates, queue blockers, revenue alerts, learning and next actions."""
-    from . import agentloop, approvals, learning, publish_intel, revenue
+    from . import agentloop, approvals, autonomy, learning, publish_intel, revenue
     uid = user or ctx.uid()
+    now = time.time()
     with ctx.as_user(uid):
         runs = agentloop.list_runs(limit=20, user=uid)
         waiting_aps = approvals.list_for(state="waiting", limit=100, user=uid)
@@ -71,13 +76,20 @@ def status(user: str = None) -> dict:
         queue = publish_intel.queue_report(user=uid, limit=50)
         rev = revenue.summary(uid)
         learn = learning.summary(user=uid)
+        try:
+            acc_states = autonomy.account_states(uid, now)
+        except Exception:  # noqa: BLE001 - account states are extra detail for the report
+            acc_states = []
         saved_report = _read_saved()
     active = [r for r in runs if r.get("state") == "running"]
     waiting_runs = [r for r in runs if r.get("state") == "waiting"]
     paused_runs = [r for r in runs if r.get("state") == "paused"]
     start_gate = [r for r in waiting_runs if r.get("gate") == "start"]
     approval_gate = [r for r in waiting_runs if r.get("gate") == "approvals"]
-    counts = {"accounts": len(health["accounts"]), "runs_running": len(active),
+    stale_runs = [r for r in active if now - float(r.get("updated_at") or 0) > STALE_RUN_SECONDS]
+    expired_accounts = [a for a in acc_states if a.get("connection_status") == "connection_expired"]
+    counts = {"accounts": len(health["accounts"]), "accounts_expired": len(expired_accounts),
+              "runs_running": len(active), "runs_stale": len(stale_runs),
               "runs_waiting": len(waiting_runs), "runs_waiting_start": len(start_gate),
               "runs_waiting_approvals": len(approval_gate), "runs_paused": len(paused_runs),
               "approvals_waiting": len(waiting_aps), "queue_waiting": queue["summary"]["waiting"],
@@ -113,6 +125,18 @@ def status(user: str = None) -> dict:
         actions.append(_action("high", "connect_account", "Connect a social account",
                                "No social account is connected, so nothing can be queued or posted.",
                                "Settings > Connected accounts"))
+    if counts["accounts_expired"]:
+        first = expired_accounts[0]
+        actions.append(_action("high", "account_expired",
+                               f"Reconnect {counts['accounts_expired']} expired account(s)",
+                               f"{first.get('name') or first.get('id')} needs a new sign-in before it can post again.",
+                               "Settings > Connected accounts"))
+    if counts["runs_stale"]:
+        first = stale_runs[0]
+        actions.append(_action("high", "run_stale", f"Check {counts['runs_stale']} stale run(s)",
+                               f"Run {first.get('id')} is marked running but has not moved for over "
+                               f"{STALE_RUN_SECONDS // 3600} hours. Pause, resume or stop it.",
+                               "Agents > Automation"))
     if health.get("paused"):
         actions.append(_action("medium", "posting_paused", "Posting is paused",
                                "The queue will not upload scheduled posts while posting is paused.",
@@ -166,14 +190,22 @@ def status(user: str = None) -> dict:
                          "generated_at": learn.get("generated_at")},
             "last_patrol": saved_report.get("last_patrol") or 0,
             "last_patrol_text": saved_report.get("last_patrol_text") or "",
+            "last_alert_at": saved_report.get("last_alert_at") or 0,
+            "last_alert_text": saved_report.get("last_alert_text") or "",
+            "last_report_at": saved_report.get("last_report_at") or 0,
+            "last_report_sent_text": saved_report.get("last_report_to") or "",
             "basis": "Reads local saved runs, approvals, queue, accounts, revenue records and learning data. It "
                      "changes nothing and sends nothing."}
 
 
 def plan(account: str = "", limit: int = 5, user: str = None) -> dict:
     """Per connected account: saved campaigns that fit its platform, source candidates, and safe next steps."""
-    from . import accounts, agentloop, source_discovery
+    from . import accounts, agentloop, autonomy, source_discovery
     uid = user or ctx.uid()
+    try:
+        learn_pol = autonomy.learning_policy(uid)
+    except Exception:  # noqa: BLE001 - a missing policy never blocks the plan
+        learn_pol = {"version": 0, "applied": False, "values": {}}
     account = str(account or "").strip()
     try:
         limit = max(1, min(10, int(limit or 5)))
@@ -222,8 +254,10 @@ def plan(account: str = "", limit: int = 5, user: str = None) -> dict:
                 blockers = []
                 if not sources:
                     blockers.append("No saved source candidate is available yet; add a video link you may use.")
-                if a.get("platform") == "tiktok":
-                    blockers.append("TikTok view counts are not collected yet.")
+                times = (learn_pol.get("values") or {}).get("posting_times") or []
+                if times:
+                    steps.append("Saved learning suggests posting around: " + ", ".join(
+                        str(t[1] if isinstance(t, (list, tuple)) and len(t) > 1 else t) for t in times[:3]) + ".")
                 picks.append({"campaign_key": c["key"], "title": c["title"], "score": c["score"],
                               "band": c["band"], "postable": c["postable"], "sources": sources,
                               "blockers": blockers, "steps": steps})
@@ -232,6 +266,10 @@ def plan(account: str = "", limit: int = 5, user: str = None) -> dict:
                                                                      "min_score": pol.get("min_score"),
                                                                      "daily_cap": pol.get("daily_cap"),
                                                                      "allow_campaigns": pol.get("allow_campaigns")},
+                         "learning_policy": {"version": learn_pol.get("version"),
+                                             "applied": bool(learn_pol.get("applied")),
+                                             "preferred_clip_length": (learn_pol.get("values") or {}).get(
+                                                 "preferred_clip_length")},
                          "picks": picks,
                          "note": "" if fits else "No saved campaign matches this account's platform yet."})
     return {"checked_at": time.time(), "accounts": rows,
@@ -249,6 +287,11 @@ def report_text(st: dict) -> str:
     lines = ["PeakCut operations report (" + _iso(st.get("checked_at") or time.time()) + ")"]
     lines.append(f"- Accounts: {c.get('accounts', 0)}; runs running {c.get('runs_running', 0)}, waiting "
                  f"{c.get('runs_waiting', 0)}, paused {c.get('runs_paused', 0)}")
+    if c.get("accounts_expired"):
+        lines.append(f"- Expired connections: {c['accounts_expired']} (the owner must reconnect with OAuth)")
+    if c.get("runs_stale"):
+        lines.append(f"- Stale runs: {c['runs_stale']} running with no update for over "
+                     f"{STALE_RUN_SECONDS // 3600} hours")
     lines.append(f"- Approvals waiting: {c.get('approvals_waiting', 0)}")
     lines.append(f"- Queue: waiting {c.get('queue_waiting', 0)}, ready {c.get('queue_ready', 0)}, "
                  f"blocked by approval {c.get('queue_waiting_approval', 0)}, failed {c.get('queue_failed', 0)}, "
@@ -265,8 +308,98 @@ def report_text(st: dict) -> str:
     return "\n".join(lines)
 
 
+def _alert_text(st: dict, actions: list) -> str:
+    lines = ["PeakCut needs you (" + _iso(time.time()) + ")"]
+    for a in actions[:5]:
+        lines.append(f"- [{a.get('priority')}] {a.get('title')}: {a.get('why')} ({a.get('where')})")
+    return "\n".join(lines)[:1900]
+
+
+def supervise(st: dict = None, user: str = None) -> dict:
+    """Send new high-priority alerts to the owner's configured channels, at most once a day per action."""
+    uid = user or ctx.uid()
+    with ctx.as_user(uid):
+        st = st or status(uid)
+        now = time.time()
+        actions = [a for a in (st.get("next_actions") or [])
+                   if a.get("priority") == "high" and a.get("kind") in ALERT_KINDS]
+        saved = _read_saved()
+        alerted = saved.get("alerted") if isinstance(saved.get("alerted"), dict) else {}
+        fresh = [a for a in actions if now - float(alerted.get(a.get("kind")) or 0) >= ALERT_REPEAT_SECONDS]
+        result = {"configured": False, "pending": len(fresh), "sent": 0, "kinds": [a["kind"] for a in fresh],
+                  "problems": [], "checked_at": now}
+        if not fresh:
+            result["message"] = "No new high-priority alert."
+            return result
+        from . import alerts
+        try:
+            result["configured"] = bool(alerts.configured())
+        except Exception:  # noqa: BLE001 - missing alert settings are a plain note
+            result["configured"] = False
+        if not result["configured"]:
+            result["message"] = "No Discord webhook or Telegram bot is set up in Settings, so no alert was sent."
+            return result
+        try:
+            problems = alerts.send(_alert_text(st, fresh)) or []
+        except Exception as e:  # noqa: BLE001
+            problems = ["The alert could not be sent: " + str(e)[:120]]
+        result["problems"] = problems
+        if problems:
+            result["message"] = "; ".join(problems)[:300]
+            return result
+        for a in fresh:
+            alerted[a["kind"]] = now
+        with _lock:
+            cur = _read_saved()
+            cur["alerted"] = alerted
+            cur["last_alert_at"] = now
+            cur["last_alert_text"] = _iso(now)
+            _write_saved(cur)
+        result["sent"] = len(fresh)
+        result["message"] = f"Sent {len(fresh)} alert(s) to the owner's configured channels."
+        try:
+            opslog.write("operations_alert_sent", user=uid, kinds=len(fresh))
+        except Exception:  # noqa: BLE001 - a log problem must not hide the result
+            pass
+        return result
+
+
+def send_report(user: str = None) -> dict:
+    """Send the current operations report to the owner's configured Discord or Telegram channels."""
+    uid = user or ctx.uid()
+    with ctx.as_user(uid):
+        st = status(uid)
+        text = report_text(st)
+        from . import alerts
+        try:
+            configured = bool(alerts.configured())
+        except Exception:  # noqa: BLE001
+            configured = False
+        if not configured:
+            return {"ok": False, "configured": False, "report": text,
+                    "message": "No Discord webhook or Telegram bot is set up in Settings, so the report was not sent."}
+        try:
+            problems = alerts.send(text) or []
+        except Exception as e:  # noqa: BLE001
+            problems = ["The report could not be sent: " + str(e)[:120]]
+        now = time.time()
+        if not problems:
+            with _lock:
+                cur = _read_saved()
+                cur["last_report_at"] = now
+                cur["last_report_to"] = _iso(now)
+                _write_saved(cur)
+            try:
+                opslog.write("operations_report_sent", user=uid)
+            except Exception:  # noqa: BLE001
+                pass
+        return {"ok": not problems, "configured": True, "problems": problems, "report": text,
+                "sent_at": now if not problems else 0,
+                "message": "Report sent." if not problems else "; ".join(problems)[:300]}
+
+
 def patrol(user: str = None) -> dict:
-    """Safe local patrol: refresh the learning profile, build a report, save it, change nothing else."""
+    """Safe local patrol: refresh the learning profile, build a report, save it, send new alerts, change nothing else."""
     from . import learning
     uid = user or ctx.uid()
     with ctx.as_user(uid):
@@ -278,13 +411,19 @@ def patrol(user: str = None) -> dict:
                  "actions": st["next_actions"], "counts": st["counts"],
                  "learning_generated_at": learn.get("generated_at")}
         with _lock:
-            _write_saved(saved)
+            merged = {**_read_saved(), **saved}
+            _write_saved(merged)
+        try:
+            alerts_result = supervise(st, uid)
+        except Exception as e:  # noqa: BLE001 - alerts must never hide the saved patrol report
+            alerts_result = {"configured": False, "pending": 0, "sent": 0, "problems": [str(e)[:120]],
+                             "message": "Alerts could not be checked just now."}
     try:
         opslog.write("operations_patrol", user=uid, actions=len(st["next_actions"]),
                      waiting_posts=st["counts"].get("queue_waiting", 0))
     except Exception:  # noqa: BLE001 - a log problem must not hide the report
         pass
-    return {"ok": True, **saved, "status": st}
+    return {"ok": True, **saved, "alerts": alerts_result, "status": st}
 
 
 def start():

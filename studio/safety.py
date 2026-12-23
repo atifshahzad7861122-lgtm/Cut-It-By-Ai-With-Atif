@@ -16,7 +16,16 @@ import os
 
 from .errors import ExternalActionBlocked
 
-MODES = ("live", "dry_run", "blocked")
+MODES = ("live", "dry_run", "blocked", "private_only", "approved_accounts_only")
+
+# Plain words for each mode, used in status pages and the runbook.
+MODE_NOTES = {
+    "live": "Real uploads are allowed for every connected account.",
+    "dry_run": "Checks run and a plan is saved; nothing is sent.",
+    "blocked": "Real uploads are refused.",
+    "private_only": "YouTube and TikTok uploads stay private. Instagram posts need an account marked approved for live.",
+    "approved_accounts_only": "Only accounts marked approved for live may post, on every platform.",
+}
 
 
 def _env(name: str, default: str = "") -> str:
@@ -49,6 +58,29 @@ def external_mode(action: str, *, mocked: bool = False) -> str:
     return publish_mode()
 
 
+def policy_for_account(account: dict) -> tuple:
+    """Apply the global publishing mode to one account before a real post.
+
+    Returns (allowed, reason, privacy): privacy is 'private' when the mode forces a private upload, else ''.
+    The blocked and dry_run modes keep their existing handling in the upload guard, so they are allowed here.
+    """
+    mode = publish_mode()
+    acc = account if isinstance(account, dict) else {}
+    platform = str(acc.get("platform") or "").strip().lower()
+    approved = bool(acc.get("approved_for_live"))
+    if mode == "private_only":
+        if platform in ("youtube", "tiktok"):
+            return True, "", "private"
+        if platform == "instagram" and not approved:
+            return False, ("Instagram posts are limited to approved test accounts while private-only publishing "
+                           "is on. Mark the account approved for live in Connected accounts first."), ""
+        return True, "", ""
+    if mode == "approved_accounts_only" and not approved:
+        return False, ("This account is not approved for live publishing. Mark it approved for live in Connected "
+                       "accounts, or change PEAKCUT_PUBLISH_MODE."), ""
+    return True, "", ""
+
+
 def require_external_write(action: str, *, mocked: bool = False) -> str:
     """Return 'live' or 'dry_run', or raise ExternalActionBlocked when real writes are closed."""
     mode = external_mode(action, mocked=mocked)
@@ -59,6 +91,8 @@ def require_external_write(action: str, *, mocked: bool = False) -> str:
     if mode == "blocked_test":
         raise ExternalActionBlocked(
             f"{action} is blocked in test mode. Real publishing and Drive writes are off in tests.")
+    if mode in ("private_only", "approved_accounts_only"):
+        return "live"                  # allowed, with the account-level policy checked before the upload
     raise ExternalActionBlocked(
         f"{action} is blocked. Publishing is fail-closed: set PEAKCUT_PUBLISH_MODE=live to allow real "
         f"publishing, or PEAKCUT_PUBLISH_MODE=dry_run to record a plan without sending it.")
@@ -66,7 +100,8 @@ def require_external_write(action: str, *, mocked: bool = False) -> str:
 
 def status() -> dict:
     """Safe values for logs, the API and the runbook (never a secret)."""
-    return {"publish_mode": publish_mode(), "dry_run": dry_run_mode(), "test_mode": test_mode()}
+    return {"publish_mode": publish_mode(), "dry_run": dry_run_mode(), "test_mode": test_mode(),
+            "mode_note": MODE_NOTES.get(publish_mode(), MODE_NOTES["blocked"])}
 
 
 def validate_config(check_db: bool = True) -> dict:
@@ -79,8 +114,8 @@ def validate_config(check_db: bool = True) -> dict:
     warnings, errors = [], []
     raw = str(_env("PEAKCUT_PUBLISH_MODE", "") or "").strip().lower()
     if raw and raw not in MODES:
-        warnings.append("PEAKCUT_PUBLISH_MODE is not live, dry_run or blocked. Publishing stays blocked until it is "
-                        "set to one of those values.")
+        warnings.append("PEAKCUT_PUBLISH_MODE is not a known mode (" + ", ".join(MODES) + "). Publishing stays "
+                        "blocked until it is set to one of those values.")
     if test_mode():
         warnings.append("PEAKCUT_TEST_MODE is on: real publishing and Drive writes are refused.")
     host = str(_env("PEAKCUT_HOST", str(getattr(config, "HOST", "") or "")) or "")

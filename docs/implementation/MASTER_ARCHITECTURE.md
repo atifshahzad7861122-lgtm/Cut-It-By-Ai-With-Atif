@@ -60,8 +60,9 @@ stage attempt:
 
 ## Hermes supervisor
 
-Hermes (`hermes/.venv`) starts `hermes/peakcut_mcp.py` as an MCP server. The bridge exposes 46 tools (37 after Phases 5 and 6, then multi-account additions and this supervisor
-change); every call goes to PeakCut's agent door, which decides permissions and writes the call log. New tools in Phase 1: `peakcut_runs`,
+Hermes (`hermes/.venv`) starts `hermes/peakcut_mcp.py` as an MCP server. The bridge exposes 48 tools (37 after
+Phases 5 and 6, then warm-up, deployment verify, accounts, campaign rules, supervisor preflight and supervisor
+decision tools); every call goes to PeakCut's agent door, which decides permissions and writes the call log. New tools in Phase 1: `peakcut_runs`,
 `peakcut_run`, `peakcut_run_start`, `peakcut_run_pause`, `peakcut_run_resume`, `peakcut_run_stop`. Phase 2 added
 `peakcut_campaigns_changes`; Phase 3 added `peakcut_sources_discover`; Phase 4 added
 `peakcut_branding_profile` and `peakcut_branding_check`; Phase 5 added `peakcut_publish_intel` and

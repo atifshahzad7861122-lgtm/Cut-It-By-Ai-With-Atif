@@ -358,6 +358,24 @@ def auto_approve(job_id: str, clip_id: str, accounts: str = "", note: str = "", 
                     "expires_at": None}, now), "already": False}
 
 
+def invalidate(job_id: str, clip_id: str, user: str = None, now: float = None, reason: str = "") -> int:
+    """Make every waiting or approved request for this clip out of date, for example when it is being made again.
+    Returns how many requests were changed. The clip must get a new owner decision before it can be posted."""
+    now = time.time() if now is None else now
+    user = user or ctx.uid()
+    note = str(reason or "The clip changed and needs a new approval.")[:400]
+    with db.engine.begin() as c:
+        rows = [r._mapping for r in c.execute(sa.select(db.approvals).where(
+            db.approvals.c.user_id == user, db.approvals.c.job_id == str(job_id),
+            db.approvals.c.clip_id == str(clip_id),
+            db.approvals.c.state.in_(("waiting", "approved")))).all()]
+        for row in rows:
+            c.execute(sa.update(db.approvals).where(db.approvals.c.id == row["id"])
+                      .values(state="expired", decided_at=now, note=note))
+    ctx.bump(user)
+    return len(rows)
+
+
 def withdraw(aid: str, note: str = "", user: str = None, now: float = None) -> dict:
     """The owner takes back an auto-approved clip before it goes out. Only an auto approval can be withdrawn."""
     now = time.time() if now is None else now

@@ -2,6 +2,7 @@
 ever by their owner. Runs against the code directly, with its own empty data folder: nothing is posted."""
 import os, sys, tempfile, time
 os.environ["PEAKCUT_DATA"] = tempfile.mkdtemp(prefix="pc-sched-"); os.environ["DATABASE_URL"] = ""
+os.environ.update(PEAKCUT_PUBLISH_MODE="blocked", PEAKCUT_TEST_MODE="1")
 sys.path.insert(0, ".")
 from pathlib import Path
 from studio import accounts, auth, creators, ctx, db, jobs, posting

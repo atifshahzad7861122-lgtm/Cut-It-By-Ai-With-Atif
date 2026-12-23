@@ -15,10 +15,10 @@ import threading
 import time
 from pathlib import Path
 
-from . import config, crypto, ctx
+from . import config, crypto
 
-PLATFORMS = ("youtube", "instagram", "tiktok")
-PLATFORM_NAMES = {"youtube": "YouTube", "instagram": "Instagram", "tiktok": "TikTok"}
+PLATFORMS = ("youtube", "instagram", "tiktok", "twitch")
+PLATFORM_NAMES = {"youtube": "YouTube", "instagram": "Instagram", "tiktok": "TikTok", "twitch": "Twitch"}
 TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{32,80}$")
 STATE_RE = re.compile(r"^[A-Za-z0-9_-]{32,80}$")
 STATE_SECONDS = 900
@@ -126,7 +126,7 @@ def create_link(uid: str, label: str = "", platforms=None, expires_hours=24, max
     for p in (platforms if platforms is not None else PLATFORMS):
         p = str(p or "").strip().lower()
         if p not in PLATFORMS:
-            raise ValueError("Pick YouTube, Instagram or TikTok.")
+            raise ValueError("Pick YouTube, Instagram, TikTok or Twitch.")
         if p not in plats:
             plats.append(p)
     if not plats:
@@ -284,7 +284,6 @@ def consume_state(state: str, platform: str):
         _cleanup(data, now)
         found = next((s for s in data["states"] if hmac.compare_digest(str(s.get("hash") or ""), want)), None)
         if not found:
-            _write(data)
             return None
         data["states"] = [s for s in data["states"] if s is not found]
         _write(data)

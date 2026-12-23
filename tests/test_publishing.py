@@ -12,7 +12,7 @@ os.environ["PEAKCUT_DATA"] = tempfile.mkdtemp(prefix="pc-pub-")
 os.environ.update(DATABASE_URL="", PEAKCUT_ACCOUNTS="0", PEAKCUT_PUBLIC_URL="http://127.0.0.1:8765",
                   PEAKCUT_AI_PROVIDER="gemini", PEAKCUT_AI_MODELS="", PEAKCUT_AI_KEY="", PEAKCUT_AI_KEY_FILE="",
                   PEAKCUT_AI_BASE_URL="", PEAKCUT_AGENT_ACCESS="0", PEAKCUT_FETCH_MODEL="0", PEAKCUT_UPDATE_CHECK="0",
-                  PEAKCUT_STORAGE_RESERVE_GB="3")     # this machine's drive keeps 15 GB free by default
+                  PEAKCUT_STORAGE_RESERVE_GB="3", PEAKCUT_PUBLISH_MODE="blocked", PEAKCUT_TEST_MODE="1")     # this machine's drive keeps 15 GB free by default
 sys.path.insert(0, ".")
 from fastapi.testclient import TestClient  # noqa: E402
 

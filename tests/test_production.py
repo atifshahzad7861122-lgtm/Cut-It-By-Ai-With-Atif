@@ -15,7 +15,7 @@ os.environ.update(DATABASE_URL="", PEAKCUT_ACCOUNTS="0", PEAKCUT_PUBLIC_URL="htt
 sys.path.insert(0, ".")
 from fastapi.testclient import TestClient  # noqa: E402
 
-from studio import auth, creators, ctx, db, production, server  # noqa: E402
+from studio import approvals, auth, campaign_rules, creators, ctx, db, jobs, production, server  # noqa: E402
 
 db.init()
 fails = []
@@ -202,6 +202,102 @@ check("a video cannot start without a working AI key",
 check("an argument the tool does not take is refused", agent("production_plan", {"sort": "best"}).status_code, 400)
 check("the calls are written down", c.get("/api/agent/v1/runs", headers={"X-Agent-Token": tok}).json()["runs"],
       lambda rows: any(x["tool"] == "production_review" for x in rows))
+
+# ---- Phase 0 QC hardening: duplicate file, format, prohibited swaps and safe correction
+with ctx.as_user(USER):
+    QJOB = jobs.create({"type": "file", "path": "", "name": "qc-source.mp4"},
+                       {"campaign": KEY, "min_len": 20, "max_len": 45}, enqueue=False, creator=STREAMER["id"])
+    QJID = QJOB["id"]
+    QDIR = Path(QJOB["dir"]) / "clips"
+    QDIR.mkdir(parents=True, exist_ok=True)
+    QCLIP = {"id": "dup01", "start": 0.0, "end": 30.0, "score": 85, "reason": "Viewers replayed it.",
+             "hook": "WAIT", "title": "Same bytes", "status": "done", "version": 1, "checks": [],
+             "hashtags": ["bigclips"], "file": "dup01.mp4"}
+    (QDIR / "dup01.mp4").write_bytes(b"same-clip-bytes-phase0")
+    QJOB["clips"] = [QCLIP]
+    QJOB["status"] = "done"
+    QJOB["title"] = "QC stream"
+    jobs.save(QJOB)
+
+
+DJID = ""
+DJOB = None
+
+
+def qjob_get(jid):
+    if jid == JID:
+        return JOB
+    if jid == QJID:
+        return QJOB
+    if DJID and jid == DJID:
+        return DJOB
+    return None
+
+
+production.jobs.get = qjob_get
+with ctx.as_user(USER):
+    first_review = production.review(job_id=QJID, now=NOW)
+qrow = first_review["clips"][0]
+check("a clip's content hash is recorded and checked",
+      (qrow["duplicate"]["checked"], bool(qrow["content_hash"]), qrow["duplicate"]["is_duplicate"]),
+      (True, True, False))
+check("a clip with no format problems passes", qrow["decision"], "pass")
+with ctx.as_user(USER):
+    DJOB = jobs.create({"type": "file", "path": "", "name": "qc-source2.mp4"},
+                       {"campaign": KEY, "min_len": 20, "max_len": 45}, enqueue=False, creator=STREAMER["id"])
+    DJID = DJOB["id"]
+    DDIR = Path(DJOB["dir"]) / "clips"
+    DDIR.mkdir(parents=True, exist_ok=True)
+    (DDIR / "copy01.mp4").write_bytes(b"same-clip-bytes-phase0")
+    DCLIP = {**QCLIP, "id": "copy01", "file": "copy01.mp4", "title": "Copy clip"}
+    DJOB["clips"] = [DCLIP]
+    DJOB["status"] = "done"
+    DJOB["title"] = "Other QC stream"
+    jobs.save(DJOB)
+production.jobs.get = qjob_get
+with ctx.as_user(USER):
+    dup_review = production.review(job_id=DJID, now=NOW)
+drow = dup_review["clips"][0]
+check("the same clip file in another video is caught as a duplicate",
+      (drow["duplicate"]["is_duplicate"], drow["decision"],
+       any("same video file" in r for r in drow["reasons"])), (True, "needs a look", True))
+with ctx.as_user(USER):
+    campaign_rules.save(KEY, {"fields": {"prohibited": {"value": ["scam"], "required": True}}})
+    BCLIP = {**QCLIP, "id": "bad01", "file": "bad01.mp4", "title": "Bad shape",
+             "description": "Watch this sc4m deal", "content_hash": "",
+             "format": {"checked": True, "width": 1920, "height": 1080, "aspect": "16:9", "duration": 30.0,
+                        "problems": [{"code": "wrong_aspect", "text": "The clip is 16:9, not 9:16."}], "error": ""}}
+    (QDIR / "bad01.mp4").write_bytes(b"bad-shape-clip-bytes")
+    QJOB["clips"] = [QCLIP, BCLIP]
+    jobs.save(QJOB)
+production.jobs.get = qjob_get
+with ctx.as_user(USER):
+    bad_review = production.review(job_id=QJID, now=NOW)
+brow = next(r for r in bad_review["clips"] if r["clip_id"] == "bad01")
+check("a seeded wrong-format clip needs a look with the format reason",
+      (brow["decision"], any("not 9:16" in r for r in brow["reasons"])), ("needs a look", True))
+check("prohibited words are caught through simple character swaps",
+      any("prohibits" in r for r in brow["reasons"]), True)
+check("the exportable QC detail holds format, checks and compliance status",
+      (brow["format"]["checked"], brow["compliance"]["text_checked"], brow["compliance"]["visual_checked"],
+       any(c.get("code") == "wrong_aspect" for c in brow["format"]["problems"])), (True, True, False, True))
+with ctx.as_user(USER):
+    QJOB["clips"] = [QCLIP]
+    jobs.save(QJOB)
+production.jobs.get = qjob_get
+with ctx.as_user(USER):
+    asked_c = approvals.request(QJID, "dup01", accounts="acc_tt")
+    approved_c = approvals.decide(asked_c["id"], True, now=NOW + 1)
+    before_ok = approvals.can_publish(QJID, "dup01", user=USER, account="acc_tt")[0]
+    corrected = production.correction(QJID, "dup01", {"title": "Corrected clip"}, note="fix title", now=NOW + 2)
+    after_state = approvals.state(QJID, "dup01", user=USER)
+    after_ok = approvals.can_publish(QJID, "dup01", user=USER, account="acc_tt")[0]
+    queued_clip = jobs.get(QJID)["clips"][0]
+check("a clean approved clip can post before correction", (approved_c["state"], before_ok), ("approved", True))
+check("a correction expires the old approval and blocks posting",
+      (after_state["state"], after_ok, corrected["approvals_invalidated"]), ("expired", False, 1))
+check("a correction keeps the previous version details",
+      (queued_clip["previous_versions"][0]["version"], queued_clip["status"]), (1, "queued"))
 
 print()
 if fails:

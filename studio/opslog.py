@@ -8,7 +8,7 @@ import json
 import threading
 import time
 
-from . import config, ctx
+from . import config, ctx, errors
 
 _lock = threading.Lock()
 MAX_BYTES = 1_000_000
@@ -24,7 +24,7 @@ def _safe(fields: dict) -> dict:
         if any(word in key.lower() for word in _SECRET_WORDS + _PRIVATE_WORDS):
             continue
         if isinstance(v, str):
-            v = v[:300]
+            v = errors.redact_secrets(v, 300)
         elif v is not None and not isinstance(v, (int, float, bool)):
             v = str(v)[:300]
         out[key] = v

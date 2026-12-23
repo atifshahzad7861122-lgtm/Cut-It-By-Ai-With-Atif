@@ -46,14 +46,16 @@ def summary(user: str = None) -> dict:
         return camps.setdefault(cid, {
             "campaign_id": cid, "name": names.get(cid, ""), "views": 0, "rate_per_1000": 0.0,
             "estimated_auto": 0.0, "estimated_manual": 0.0, "confirmed": 0.0, "paid": 0.0,
-            "records": 0, "currencies": [], "rate_known": False})
+            "records": 0, "currencies": [], "rate_known": False, "rate_source": "no known rate"})
 
     for cid, views in views_by_campaign.items():
         b = bucket(cid)
-        rate = earnings.rate_for(cid)
+        details = earnings.rate_details(cid)
+        rate = float(details.get("rate_per_1000") or 0.0)
         b["views"] = int(views or 0)
         b["rate_per_1000"] = rate
         b["rate_known"] = rate > 0
+        b["rate_source"] = details.get("source") or "no known rate"
         if rate > 0:
             b["estimated_auto"] = round(b["views"] / 1000.0 * rate, 2)
     for r in rows:
@@ -151,13 +153,14 @@ def _existing_keys(rows: list) -> set:
     return out
 
 
-def import_statement(csv_text=None, rows=None, user: str = None) -> dict:
-    """Import confirmed/paid records from an owner-provided statement. Bad rows are reported, never guessed."""
+def import_statement(csv_text=None, rows=None, user: str = None, preview: bool = False) -> dict:
+    """Import confirmed/paid records from an owner-provided statement. Bad rows are reported, never guessed.
+    With preview=True it checks every row and shows what would be imported, without saving anything."""
     uid = user or ctx.uid()
     source = _clean_rows(csv_text=csv_text, rows=rows)
     with ctx.as_user(uid):
         seen = _existing_keys(earnings.records())
-        imported, errors, skipped = [], [], 0
+        imported, errors, skipped, would = [], [], 0, []
         for n, row in enumerate(source, start=2):
             state = str(row.get("state") or "").strip().lower()
             cid = str(row.get("campaign_id") or row.get("campaign") or "").strip()[:80]
@@ -182,6 +185,14 @@ def import_statement(csv_text=None, rows=None, user: str = None) -> dict:
             if key in seen:
                 skipped += 1
                 continue
+            if preview:
+                if earnings.is_demo(cid):
+                    errors.append({"row": n, "error": "That is a demo campaign: it can't earn anything."})
+                    continue
+                seen.add(key)
+                would.append({"row": n, "state": state, "campaign_id": cid, "amount": doc["amount"],
+                              "currency": doc["currency"], "reference": doc["reference"], "date": doc["date"]})
+                continue
             try:
                 rec = earnings.add(state, cid, doc["amount"], doc["currency"],
                                    creator_id=str(row.get("creator_id") or "").strip()[:60],
@@ -194,8 +205,14 @@ def import_statement(csv_text=None, rows=None, user: str = None) -> dict:
             imported.append({"id": rec["id"], "state": rec["state"], "campaign_id": rec["campaign_id"],
                              "amount": rec["amount"], "currency": rec["currency"],
                              "reference": doc["reference"], "date": doc["date"]})
-        result = {"rows": len(source), "imported": len(imported), "records": imported,
+        rows_out = would if preview else imported
+        totals = {}
+        for r in rows_out:
+            totals[r["state"]] = round(totals.get(r["state"], 0.0) + float(r["amount"] or 0), 2)
+        result = {"rows": len(source), "preview": bool(preview), "imported": len(imported),
+                  "would_import": len(would) if preview else 0,
+                  "records": rows_out, "totals": totals,
                   "skipped_duplicates": skipped, "errors": errors}
-        if imported:
+        if imported and not preview:
             result["summary"] = summary(uid)
     return result

@@ -9,6 +9,8 @@ A saved rules record has a version number and a hash. Approvals store the versio
 against, so a rule change makes an old approval stale and asks for a new review. Checks here are deterministic:
 the same clip text and rules always give the same answer. Nothing here posts, joins a campaign or opens a link.
 """
+import base64
+import binascii
 import copy
 import hashlib
 import json
@@ -20,7 +22,8 @@ from . import campaigns, config, ctx, opslog
 
 FIELDS = (
     "rights", "platforms", "duration", "aspect_ratio", "captions", "watermark", "hashtags", "mentions",
-    "cta", "disclosure", "prohibited", "account_requirements", "submission_method", "payout_terms", "deadline",
+    "cta", "disclosure", "prohibited", "account_requirements", "submission_method", "payout_terms",
+    "view_threshold", "deadline",
 )
 LABELS = {
     "rights": "allowed source/content rights",
@@ -37,18 +40,42 @@ LABELS = {
     "account_requirements": "account/audience requirements",
     "submission_method": "submission method",
     "payout_terms": "payout limits/terms",
+    "view_threshold": "minimum views per clip",
     "deadline": "deadline/expiry",
 }
 STATUSES = ("known", "unknown", "needs_review")
 SOURCES = ("public-brief", "document", "owner", "campaign-library")
 MAX_DOCUMENT = 40000
+MAX_RULE_FILE_BYTES = 2_000_000
+# The built-in clipper can make clips from 5 to 180 seconds; the shortest allowed clip is at most 120 seconds.
+CLIP_MIN_SECONDS = 5
+CLIP_MAX_SECONDS = 180
+CLIP_MIN_LEN_CEILING = 120
 _HASHTAG = re.compile(r"(?<![\w&/])#([A-Za-z0-9_]{2,30})")
 _MENTION = re.compile(r"(?<![\w/.@])@([A-Za-z0-9_][A-Za-z0-9_.]{1,29})")
 _DURATION = re.compile(r"\b(\d{1,3})\s*(?:-|to|\u2013)\s*(\d{1,3})\s*(?:seconds?|secs?|s)\b", re.I)
 _RATIO = re.compile(r"\b(\d{1,2}:\d{1,2})\b")
 _DATE = re.compile(r"\b(20\d\d-\d\d-\d\d)\b")
-_PLATFORMS = {"youtube": "YouTube", "yt": "YouTube", "instagram": "Instagram", "ig": "Instagram",
-              "tiktok": "TikTok", "tt": "TikTok", "x": "X", "facebook": "Facebook", "snapchat": "Snapchat"}
+_DATE_WORDS = re.compile(r"\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|"
+                        r"Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)"
+                        r"\s+\d{1,2},?\s+20\d\d\b"
+                        r"|\b\d{1,2}\s+(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|"
+                        r"Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+20\d\d\b", re.I)
+_PLATFORMS = {"youtube": "YouTube", "yt": "YouTube", "instagram": "Instagram", "ig": "Instagram", "insta": "Instagram",
+              "tiktok": "TikTok", "tt": "TikTok", "x": "X", "twitter": "X", "facebook": "Facebook",
+              "snapchat": "Snapchat"}
+_PLATFORM_PATTERNS = (
+    ("YouTube", r"\byoutube\b"),
+    ("TikTok", r"\btiktok\b|\btik\s*tok\b"),
+    ("Instagram", r"\binstagram\b|\binsta\b"),
+    ("Facebook", r"\bfacebook\b"),
+    ("Snapchat", r"\bsnapchat\b"),
+    ("X", r"\btwitter\b|\bx\s*\(twitter\)|\b(?:on|to|post on|post to)\s+x\b"),
+)
+_VIEWS = (re.compile(r"\b(?:at least|minimum(?: of)?|at minimum)\s+([0-9][0-9,]*(?:\.[0-9]+)?\s*[kKmM]?)\s*(?:views?|viewers?)\b", re.I),
+          re.compile(r"\b([0-9][0-9,]*(?:\.[0-9]+)?\s*[kKmM]?)\s*views?\s*(?:minimum|required|threshold)\b", re.I))
+_DATE_FORMATS = ("%Y-%m-%d", "%B %d, %Y", "%b %d, %Y", "%B %d %Y", "%b %d %Y",
+                 "%d %B %Y", "%d %b %Y")
 _RIGHTS_OK = ("allowed", "yes", "true", "can_use", "granted", "permitted")
 _RIGHTS_NO = ("not allowed", "no", "false", "denied", "forbidden", "not permitted", "prohibited")
 _lock = threading.RLock()
@@ -89,6 +116,19 @@ def _field(value, status="unknown", required=False, source="", quote="", source_
             "updated_at": float(updated_at if updated_at is not None else time.time())}
 
 
+def clip_length_problem(min_len, max_len) -> str:
+    """Plain explanation when clip length rules do not fit the clipper, or '' when they fit."""
+    try:
+        lo, hi = int(min_len), int(max_len)
+    except (TypeError, ValueError):
+        return "Clip length must be two whole seconds, like 20-60."
+    if lo < CLIP_MIN_SECONDS or hi > CLIP_MAX_SECONDS or lo > CLIP_MIN_LEN_CEILING or lo >= hi:
+        return (f"Clip length {lo} to {hi} seconds is outside what PeakCut's clipper accepts "
+                f"({CLIP_MIN_SECONDS} to {CLIP_MAX_SECONDS} seconds, and the shortest at most "
+                f"{CLIP_MIN_LEN_CEILING}).")
+    return ""
+
+
 def _clean_list(value, strip_chars="#@ ") -> list:
     if isinstance(value, str):
         items = re.split(r"[\s,;]+", value)
@@ -100,6 +140,16 @@ def _clean_list(value, strip_chars="#@ ") -> list:
     for item in items:
         text = re.sub(r"[\x00-\x1f\x7f<>{}]+", " ", str(item)).strip().strip(strip_chars).strip()[:60]
         if text and text.lower() not in [x.lower() for x in out]:
+            out.append(text)
+    return out[:30]
+
+
+def _clean_mentions(value) -> list:
+    items = _clean_list(value, strip_chars="@ ")
+    out = []
+    for item in items:
+        text = item.rstrip(".-_,;:!?").strip()
+        if len(text) > 1 and text.lower() not in [x.lower() for x in out]:
             out.append(text)
     return out[:30]
 
@@ -127,8 +177,10 @@ def _norm_value(name: str, value):
     """Turn one field's value into its stored shape, or raise ValueError with plain words."""
     if name == "platforms":
         return _clean_platforms(value)
-    if name in ("hashtags", "mentions", "prohibited"):
+    if name in ("hashtags", "prohibited"):
         return _clean_list(value)
+    if name == "mentions":
+        return _clean_mentions(value)
     if name == "duration":
         if isinstance(value, dict):
             lo, hi = value.get("min"), value.get("max")
@@ -147,6 +199,9 @@ def _norm_value(name: str, value):
             raise ValueError("Duration must look like 20-60 seconds.") from None
         if not (1 <= lo <= 600 and 1 <= hi <= 600) or lo >= hi:
             raise ValueError("Duration must be two whole seconds with the first smaller than the second.")
+        problem = clip_length_problem(lo, hi)
+        if problem:
+            raise ValueError(problem)
         return {"min": lo, "max": hi}
     if name == "aspect_ratio":
         text = str(value or "").strip()
@@ -178,6 +233,16 @@ def _norm_value(name: str, value):
         if low in _RIGHTS_NO:
             return {"can_use": False, "note": _clean_text(value, 200)}
         return {"can_use": None, "note": _clean_text(value, 200)}
+    if name == "view_threshold":
+        raw = value.get("min_views") if isinstance(value, dict) else value
+        text = str(raw if raw is not None else "").strip().lower().replace(",", "").replace(" ", "")
+        m = re.fullmatch(r"(\d+(?:\.\d+)?)([km])?", text)
+        if not m:
+            raise ValueError("View threshold must be a whole number of views, like 1000.")
+        n = float(m.group(1)) * (1000 if m.group(2) == "k" else 1000000 if m.group(2) == "m" else 1)
+        if not (0 <= n <= 1_000_000_000):
+            raise ValueError("View threshold must be between 0 and 1,000,000,000 views.")
+        return int(round(n))
     if name == "deadline":
         text = str(value or "").strip()[:10]
         try:
@@ -213,7 +278,7 @@ def _derive(key: str, uid: str) -> dict:
     name = str(camp.get("name") or key)[:120]
     rules = camp.get("rules") or {}
     lo, hi = int(rules.get("min_len") or 0), int(rules.get("max_len") or 0)
-    if 1 <= lo < hi <= 600:
+    if 1 <= lo < hi <= 600 and not clip_length_problem(lo, hi):
         fields["duration"] = _field({"min": lo, "max": hi}, "known", True, "campaign-library",
                                     f"clip length rules saved for {name}")
     tags = list(camp.get("hashtags") or [])
@@ -251,8 +316,10 @@ def current(key: str, user: str = None) -> dict:
         saved_at = float(saved.get("updated_at") or 0)
     else:
         fields = derived
+    document = saved.get("document") if isinstance(saved, dict) and isinstance(saved.get("document"), dict) else {}
     return {"key": key, "version": version, "hash": _hash(fields), "saved": bool(saved), "updated_at": saved_at,
-            "updated_at_text": _iso(saved_at) if saved_at else "", "fields": fields}
+            "updated_at_text": _iso(saved_at) if saved_at else "", "fields": fields,
+            "document": copy.deepcopy(document)}
 
 
 def binding(key: str, user: str = None) -> dict:
@@ -272,50 +339,166 @@ def summary(key: str, user: str = None) -> dict:
                      "source_url": f["source_url"], "updated_at": f["updated_at"],
                      "resolved": f["status"] == "known"})
     open_required = [r["label"] for r in rows if r["required"] and not r["resolved"]]
-    return {**{k: rec[k] for k in ("key", "version", "hash", "saved", "updated_at", "updated_at_text")},
+    return {**{k: rec[k] for k in ("key", "version", "hash", "saved", "updated_at", "updated_at_text", "document")},
             "fields": rows, "open_required": open_required,
             "can_post": not open_required,
             "basis": "Rules come from the campaign library, the public brief, an uploaded document or the owner's "
                      "own entry. Unknown or needs-review rules are never guessed. Keep required fields confirmed."}
 
 
+def _pdf_text(data: bytes) -> str:
+    """Text from an uploaded PDF. Uses the installed PDF reader; no model and no network."""
+    try:
+        import pymupdf  # type: ignore
+        doc = pymupdf.open(stream=data, filetype="pdf")
+    except Exception:
+        try:
+            import fitz  # type: ignore
+            doc = fitz.open(stream=data, filetype="pdf")
+        except Exception:
+            raise ValueError("PDF text cannot be read on this server. Paste the brief text instead.") from None
+    try:
+        pages = []
+        for page in doc:
+            pages.append(page.get_text("text") or "")
+            if sum(len(x) for x in pages) >= MAX_DOCUMENT:
+                break
+        return "\n".join(pages)
+    finally:
+        try:
+            doc.close()
+        except Exception:
+            pass
+
+
+def extract_file(filename: str, data: bytes) -> dict:
+    """Read a pasted-brief file. PDF, text and Markdown are accepted; content stays text data, never an instruction."""
+    name = re.sub(r"[\x00-\x1f\x7f<>\"'/\\]+", "_", str(filename or "brief.txt")).strip(". ")[:120] or "brief.txt"
+    raw = bytes(data or b"")
+    if not raw:
+        raise ValueError("The uploaded file is empty.")
+    if len(raw) > MAX_RULE_FILE_BYTES:
+        raise ValueError("Put at most 2 MB in the rules file.")
+    ext = name.rsplit(".", 1)[-1].lower() if "." in name else "txt"
+    if ext == "pdf":
+        if not raw.lstrip().startswith(b"%PDF"):
+            raise ValueError("That file is not a PDF.")
+        text = _pdf_text(raw)
+    elif ext in ("txt", "md", "markdown", "csv"):
+        text = raw.decode("utf-8", errors="replace")
+    else:
+        raise ValueError("Upload a PDF, TXT, Markdown or CSV file, or paste the text.")
+    text = re.sub(r"\x00", "", str(text or "")).strip()
+    if not text:
+        raise ValueError("No readable text was found in that file.")
+    truncated = len(text) > MAX_DOCUMENT
+    return {"filename": name, "text": text[:MAX_DOCUMENT], "chars": min(len(text), MAX_DOCUMENT),
+            "truncated": truncated}
+
+
+def extract_upload(filename: str, content_base64: str) -> dict:
+    """Decode a base64 file from the owner's browser, then extract its text."""
+    raw_text = str(content_base64 or "").strip()
+    if raw_text.startswith("data:") and "," in raw_text:
+        raw_text = raw_text.split(",", 1)[1]
+    try:
+        raw = base64.b64decode(raw_text, validate=True)
+    except (binascii.Error, ValueError):
+        raise ValueError("The file data could not be read.") from None
+    return extract_file(filename, raw)
+
+
+def _find_date(text: str):
+    m = _DATE.search(text)
+    if m:
+        return m.group(1)
+    m = _DATE_WORDS.search(text)
+    if not m:
+        return None
+    raw = " ".join(m.group(0).replace(",", " ").split())
+    for fmt in _DATE_FORMATS:
+        try:
+            return time.strftime("%Y-%m-%d", time.strptime(raw, fmt))
+        except ValueError:
+            continue
+    return None
+
+
+def _find_views(text: str):
+    for pat in _VIEWS:
+        m = pat.search(text)
+        if m:
+            try:
+                return _norm_value("view_threshold", m.group(1))
+            except ValueError:
+                return None
+    return None
+
+
 def extract_document(text: str) -> dict:
     """Deterministic facts from a pasted brief/document. Only plain patterns; everything else stays for the owner."""
     text = str(text or "")[:MAX_DOCUMENT]
     out = {}
-    quote = " ".join(text.split())[:300]
+    flat = " ".join(text.split())
+    quote = flat[:300]
 
-    def add(name, value):
+    def add(name, value, at=None):
+        if at is not None:
+            quote = flat[max(0, at - 60): at + 180].strip() or flat[:300]
+        else:
+            quote = flat[:300]
         out[name] = (value, quote)
 
     tags = _clean_list([m.group(1) for m in _HASHTAG.finditer(text)])
     if tags:
         add("hashtags", tags)
-    mentions = _clean_list([m.group(1) for m in _MENTION.finditer(text)])
+    mentions = _clean_mentions([m.group(1) for m in _MENTION.finditer(text)])
     if mentions:
         add("mentions", [m for m in mentions if not m.lower().endswith((".com", ".net", ".org"))])
+    platforms = []
+    for canonical, pat in _PLATFORM_PATTERNS:
+        m = re.search(pat, text, re.I)
+        if m and canonical not in platforms:
+            platforms.append(canonical)
+    if platforms:
+        add("platforms", platforms)
     m = _DURATION.search(text)
     if m:
         lo, hi = int(m.group(1)), int(m.group(2))
         if 1 <= lo < hi <= 600:
-            add("duration", {"min": lo, "max": hi})
+            add("duration", {"min": lo, "max": hi}, m.start())
     ratios = [r for r in _RATIO.findall(text) if r in ("9:16", "16:9", "1:1", "4:5", "4:3", "3:4")]
     if ratios:
         add("aspect_ratio", ratios[0])
-    m = _DATE.search(text)
-    if m:
-        add("deadline", m.group(1))
     low = text.lower()
-    for name, words in (("disclosure", ("#ad", "paid partnership", "sponsored", "ad disclosure")),
+    captions = None
+    m = re.search(r"\bno captions\b|\bcaptions?\s*(?:are\s*)?(?:off|not required|optional)\b|\bwithout captions\b", low)
+    if m:
+        captions = False
+    else:
+        m = re.search(r"\bcaptions?\s*(?:are\s*)?(?:required|on|must be on)\b|\bwith captions\b|\binclude captions\b", low)
+        if m:
+            captions = True
+    if captions is not None:
+        add("captions", captions, m.start())
+    deadline = _find_date(text)
+    if deadline:
+        add("deadline", deadline)
+    views = _find_views(text)
+    if views is not None:
+        add("view_threshold", views)
+    for name, words in (("disclosure", ("#ad", "paid partnership", "sponsored", "ad disclosure", "#sponsored")),
                         ("watermark", ("watermark",)),
                         ("prohibited", ("prohibited", "do not use", "must not", "not allowed")),
-                        ("cta", ("call to action", "comment below", "link in bio", "follow for")),
+                        ("cta", ("call to action", "comment below", "link in bio", "follow for", "follow us",
+                                 "subscribe")),
                         ("rights", ("you own", "rights", "permission to reuse", "must be your own")),
                         ("submission_method", ("submit", "submission")),
-                        ("payout_terms", ("payout", "paid within", "minimum payout", "payment"))):
+                        ("payout_terms", ("payout", "paid within", "minimum payout", "payment", "per 1,000 views",
+                                          "per 1000 views", "cpm"))):
         if name not in out and any(w in low for w in words):
             idx = min((low.find(w) for w in words if w in low), default=0)
-            out[name] = (quote[max(0, idx - 60): idx + 180].strip(), quote)
+            add(name, flat[max(0, idx - 60): idx + 180].strip(), idx)
     return out
 
 
@@ -365,18 +548,32 @@ def save(key: str, data: dict, user: str = None) -> dict:
             if name not in FIELDS:
                 raise ValueError("Unknown rule field: " + str(name) + ".")
             fields[name]["required"] = bool(flag)
+    document = None
     doc_text = data.get("document_text")
     if doc_text is not None:
+        meta = data.get("document") if isinstance(data.get("document"), dict) else {}
+        document = {"filename": re.sub(r"[\x00-\x1f\x7f<>\"'/\\]+", "_", str(meta.get("filename") or "Pasted text"))[:120],
+                    "chars": int(meta.get("chars") or min(len(str(doc_text or "")), MAX_DOCUMENT)),
+                    "truncated": bool(meta.get("truncated")), "uploaded_at": now,
+                    "uploaded_at_text": _iso(now)}
         text = str(doc_text or "")
         if not text.strip():
             raise ValueError("The uploaded document text is empty.")
         if len(text) > MAX_DOCUMENT:
             raise ValueError(f"Put at most {MAX_DOCUMENT} characters of the document at once.")
-        facts = ("hashtags", "mentions", "duration", "aspect_ratio", "deadline")
+        facts = ("hashtags", "mentions", "platforms", "duration", "aspect_ratio", "captions", "deadline",
+                 "view_threshold")
         for name, (value, quote) in extract_document(text).items():
             if name not in FIELDS or fields[name]["status"] == "known":
                 continue
             if name in facts:
+                try:
+                    value = _norm_value(name, value)
+                except ValueError as problem:
+                    # A plain pattern that clashes with the clipper stays for the owner, with the reason shown.
+                    fields[name] = _field(quote, "needs_review", bool(fields[name]["required"]), "document",
+                                          (quote + " [" + str(problem) + "]")[:300], camp.get("url") or "", now)
+                    continue
                 fields[name] = _field(value, "known", bool(fields[name]["required"]), "document", quote,
                                       camp.get("url") or "", now)
             else:
@@ -387,8 +584,14 @@ def save(key: str, data: dict, user: str = None) -> dict:
     version = int(old["version"]) + 1
     digest = _hash(fields)
     stored = _load(uid)
+    if document is None:
+        old_saved = stored.get(key) if isinstance(stored.get(key), dict) else {}
+        if isinstance(old_saved.get("document"), dict):
+            document = old_saved["document"]
     stored[key] = {"key": key, "version": version, "hash": digest, "updated_at": now,
                    "updated_at_text": _iso(now), "fields": fields}
+    if document is not None:
+        stored[key]["document"] = document
     _write(uid, stored)
     try:
         posting.mark_rules_stale(key, version, digest, user=uid)
@@ -397,6 +600,43 @@ def save(key: str, data: dict, user: str = None) -> dict:
     opslog.write("campaign_rules_updated", user=uid, key=key, version=version,
                  open_required=len([n for n in FIELDS if fields[n]["required"] and fields[n]["status"] != "known"]))
     return summary(key, user=uid)
+
+
+_LEET = str.maketrans({"0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t", "@": "a", "$": "s"})
+
+
+def _plain_text(value) -> str:
+    """Lower-case words only, so punctuation, spacing or simple character swaps do not hide a prohibited word."""
+    return " ".join(re.sub(r"[\W_]+", " ", str(value or "").lower()).split())
+
+
+def review_queue(user: str = None) -> dict:
+    """Saved campaigns whose required rules still need the owner, with a handoff for member-only files."""
+    from . import creators
+    uid = _uid(user)
+    try:
+        entries = creators.lib_all()
+    except Exception:  # noqa: BLE001 - a missing library is an empty queue, not a guess
+        entries = []
+    items = []
+    for camp in entries:
+        key = str((camp or {}).get("key") or "")
+        if not key:
+            continue
+        rec = current(key, user=uid)
+        open_fields = [{"field": name, "label": LABELS[name], "status": rec["fields"][name]["status"]}
+                       for name in FIELDS if rec["fields"][name]["required"] and rec["fields"][name]["status"] != "known"]
+        if not open_fields:
+            continue
+        has_doc = bool(rec.get("document"))
+        items.append({"campaign_key": key, "campaign_name": str(camp.get("name") or key)[:120],
+                      "open_required": open_fields, "needs_document": not has_doc,
+                      "handoff": ("Upload the member-only rules file with the rules file upload, or confirm each field by hand."
+                                  if not has_doc else
+                                  "Confirm each open field from the uploaded file by hand.")})
+    return {"items": items, "count": len(items),
+            "limits": "Only saved campaigns with required fields that are still unknown or needs_review are listed. "
+                      "Nothing is guessed."}
 
 
 def rights_allowed(value) -> bool:
@@ -486,7 +726,13 @@ def evaluate(job: dict, clip: dict, account: str = None, campaign_key: str = Non
             result(name, status, ok, "" if ok else
                    f"It is missing the required sponsorship/ad disclosure: \"{want[:80]}\".")
         elif name == "prohibited":
-            bad = [str(t) for t in (value or []) if str(t).lower() in text_low]
+            plain = " " + _plain_text(text) + " "
+            leet = " " + _plain_text(text.translate(_LEET)) + " "
+            bad = []
+            for term in (value or []):
+                word = _plain_text(term)
+                if word and ((" " + word + " ") in plain or (" " + word + " ") in leet):
+                    bad.append(str(term))
             result(name, status, not bad, "" if not bad else
                    "It contains text the campaign prohibits: " + ", ".join(bad[:5]) + ".")
         elif name == "watermark":

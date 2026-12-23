@@ -26,7 +26,7 @@ os.environ.update(DATABASE_URL="", PEAKCUT_ACCOUNTS="1", PEAKCUT_PUBLIC_URL="htt
                   PEAKCUT_TOKEN_KEY="MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA=")
 sys.path.insert(0, ".")
 from fastapi.testclient import TestClient  # noqa: E402
-from studio import accounts, auth, config, connect_links, ctx, db, server  # noqa: E402
+from studio import accounts, approvals, auth, config, connect_links, ctx, db, jobs, posting, server  # noqa: E402
 
 db.init()
 BASE = "https://clips.example.com"
@@ -60,6 +60,7 @@ def person(email, admin=False):
 
 owner, owner_cl = person("owner@example.com", admin=True)
 other, other_cl = person("other@example.com")
+other_admin, other_admin_cl = person("admin2@example.com", admin=True)
 anon = TestClient(server.app, base_url=BASE, follow_redirects=False)
 with ctx.as_user(owner.id):
     accounts.save_app("youtube", "g-client-123.apps", "google-secret-value")
@@ -425,6 +426,9 @@ r = owner_cl.get(f"/connect/{pre_token}/start/tiktok")
 check("not even an admin can run a tester-only link made by a normal user",
       (r.status_code, urlparse(r.headers["location"]).path, "error" in parse_qs(urlparse(r.headers["location"]).query)),
       (303, pre_path, True))
+r = other_admin_cl.get(f"/connect/{closed_token}/start/tiktok")
+check("a different admin cannot run another admin's tester-only link",
+      (r.status_code, "error" in parse_qs(urlparse(r.headers["location"]).query)), (303, True))
 r = owner_cl.get(f"/connect/{closed_token}/start/tiktok")
 loc = urlparse(r.headers["location"])
 check("an admin can start the tester-only platform",
@@ -445,6 +449,69 @@ with ctx.as_user(owner.id):
     accounts.save_app("tiktok", "awtiktokkey123", "tiktok-secret-value", opened=True)
 check("opening the platform again lets normal users make links for it",
       other_cl.post("/api/connect-links", json={"platforms": ["tiktok"]}, headers=ORIGIN).status_code, 200)
+
+# ---- 8. paused accounts get no new posts and are held at publish time
+with ctx.as_user(owner.id):
+    accounts.set_paused("yt_UC_A1", True)
+    accounts.set_paused("yt_UC_B1", False)
+    job = jobs.create({"type": "file", "path": "", "name": "paused.mp4"}, {}, enqueue=False)
+    jdir = Path(job["dir"])
+    (jdir / "clips").mkdir(parents=True, exist_ok=True)
+    clips = []
+    for i in range(3):
+        (jdir / "clips" / f"p{i}.mp4").write_bytes(b"fake")
+        clips.append({"id": f"p{i}", "status": "done", "file": f"p{i}.mp4", "cover": f"p{i}.jpg",
+                      "title": f"Paused clip {i}", "start": 0, "end": 20, "score": 90, "made_at": time.time()})
+    job["clips"], job["status"], job["campaign"] = clips, "done", "camp-1"
+    jobs.save(job)
+    made_campaign = posting.enqueue(job, clips[0], ["yt_UC_A1", "yt_UC_B1"])
+check("paused accounts are skipped for a campaign post",
+      sorted(p["account"] for p in made_campaign), ["yt_UC_B1"])
+with ctx.as_user(owner.id):
+    job2 = jobs.create({"type": "file", "path": "", "name": "plain.mp4"}, {}, enqueue=False)
+    jd2 = Path(job2["dir"])
+    (jd2 / "clips").mkdir(parents=True, exist_ok=True)
+    (jd2 / "clips" / "p1.mp4").write_bytes(b"fake")
+    clip2 = {"id": "p1", "status": "done", "file": "p1.mp4", "cover": "p1.jpg", "title": "Plain clip",
+             "start": 0, "end": 20, "score": 90, "made_at": time.time()}
+    job2["clips"], job2["status"] = [clip2], "done"
+    jobs.save(job2)
+    made_plain = posting.enqueue(job2, clip2, ["yt_UC_A1", "yt_UC_B1"])
+check("paused accounts are skipped for a post with no campaign too",
+      sorted(p["account"] for p in made_plain), ["yt_UC_B1"])
+with ctx.as_user(owner.id):
+    accounts.set_paused("yt_UC_A1", False)
+    job3 = jobs.create({"type": "file", "path": "", "name": "hold.mp4"}, {}, enqueue=False)
+    jd3 = Path(job3["dir"])
+    (jd3 / "clips").mkdir(parents=True, exist_ok=True)
+    (jd3 / "clips" / "p2.mp4").write_bytes(b"fake")
+    clip3 = {"id": "p2", "status": "done", "file": "p2.mp4", "cover": "p2.jpg", "title": "Held clip",
+             "start": 0, "end": 20, "score": 90, "made_at": time.time()}
+    job3["clips"], job3["status"] = [clip3], "done"
+    jobs.save(job3)
+    held_q = posting.enqueue(job3, clip3, ["yt_UC_A1"])
+    accounts.set_paused("yt_UC_A1", True)
+    approvals.auto_approve(job3["id"], "p2", accounts="yt_UC_A1", note="paused test", user=owner.id)
+    posting._post(held_q[0])
+held_post = held_q[0] if held_q else {}
+check("a queued post is held with a clear reason while its account is paused",
+      (held_post.get("status"), held_post.get("error_code"), "paused" in (held_post.get("error") or "").lower()),
+      ("scheduled", "ACCOUNT_PAUSED", True))
+check("bulk limits refuse a fractional daily cap",
+      owner_cl.post("/api/accounts/bulk", json={"action": "limits", "account_ids": ["yt_UC_A1"],
+                                                  "daily_cap": 2.5}, headers=ORIGIN).status_code, 400)
+
+# ---- 9. public page shows remaining slots from the full count, not only the 20 listed
+r = owner_cl.post("/api/connect-links", json={"label": "Many", "platforms": ["youtube"], "max_connections": 22},
+                  headers=ORIGIN)
+many = r.json()["link"]; many_token = link_token(many["url"])
+with ctx.as_user(owner.id):
+    connect_links.record_accounts(many["id"], [{"id": f"yt_many_{i}", "platform": "youtube",
+                                                "provider_account_id": f"many_{i}", "name": f"Many {i}"}
+                                               for i in range(21)])
+many_page = anon.get("/connect/" + many_token)
+check("accounts left uses the full connection count after the 20 shown",
+      "Accounts left on this link: 1" in many_page.text, True)
 
 print("ALL PASSED" if not fails else f"{len(fails)} failed")
 db.engine.dispose()

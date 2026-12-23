@@ -26,7 +26,7 @@ sys.path.insert(0, ".")
 from fastapi.testclient import TestClient  # noqa: E402
 import httpx  # noqa: E402
 
-from studio import (accounts, approvals, auth, backup, campaign_rules, config, creators, ctx, db, drive,  # noqa: E402
+from studio import (accounts, approvals, auth, autonomy, backup, campaign_rules, config, creators, ctx, db, drive,  # noqa: E402
                     errors, jobs, operations, opslog, posting, production, safety, server, xlsx)
 
 db.init()
@@ -569,6 +569,56 @@ with zipfile.ZipFile(__import__("io").BytesIO(rbook)) as z:
 check("report cells with a formula-like title or account name stay text, never formulas",
       ("=HYPERLINK" in rxml.replace("&quot;", '"'), "=cmd|" in rxml.replace("&apos;", "'") or "cmd|" in rxml,
        "<f>" not in rxml, "<f " not in rxml), (True, True, True, True))
+
+# ================================================================ Phase 0: duration alignment and rules extraction
+with ctx.as_user(USER):
+    before_p0 = campaign_rules.current(KEY)
+    try:
+        campaign_rules.save(KEY, {"fields": {"duration": {"value": {"min": 2, "max": 8}, "required": True}}})
+        got_p0 = "no error"
+    except ValueError as e:
+        got_p0 = str(e)
+check("a campaign duration outside the clipper range is refused with a plain reason",
+      ("outside what PeakCut's clipper accepts" in got_p0 and "5 to 180" in got_p0), True)
+with ctx.as_user(USER):
+    check("...and the saved rules stay unchanged", campaign_rules.current(KEY)["hash"], before_p0["hash"])
+check("the shared duration validator accepts 5-8 and rejects 2-8",
+      (campaign_rules.clip_length_problem(5, 8), campaign_rules.clip_length_problem(2, 8) != ""), ("", True))
+BRIEF_P0 = ("Use #DemoTag, mention @DemoBrand. Post on YouTube and TikTok. Captions required. "
+            "Clips must be 5 to 8 seconds. Aspect ratio 9:16. Minimum 1000 views. "
+            "Payout: paid within 30 days. Expires 31 Dec 2027. Rights: you own the source. "
+            "Do not use spam. CTA: follow for more. #ad disclosure.")
+ext_p0 = campaign_rules.extract_document(BRIEF_P0)
+check("brief extraction finds platforms, captions, views, mentions without trailing punctuation and a worded deadline",
+      (ext_p0.get("platforms", (None,))[0], ext_p0.get("captions", (None,))[0], ext_p0.get("view_threshold", (None,))[0],
+       ext_p0.get("mentions", (None,))[0], ext_p0.get("deadline", (None,))[0]),
+      (["YouTube", "TikTok"], True, 1000, ["DemoBrand"], "2027-12-31"))
+with ctx.as_user(USER):
+    applied_p0 = campaign_rules.save(KEY, {"document_text": BRIEF_P0, "required": {"view_threshold": True}})
+fields_p0 = {r["name"]: r for r in applied_p0["fields"]}
+check("extracted facts are saved as known with a source quote and owner-confirmable view threshold",
+      (fields_p0["view_threshold"]["value"], fields_p0["view_threshold"]["status"],
+       fields_p0["view_threshold"]["source"], bool(fields_p0["view_threshold"]["source_quote"])),
+      (1000, "known", "document", True))
+with ctx.as_user(USER):
+    got_doc_p0 = campaign_rules.extract_document("Clips must be 2 to 8 seconds.")
+    try:
+        campaign_rules.save(KEY, {"fields": {"duration": {"value": got_doc_p0["duration"][0], "required": True}}})
+        refused_p0 = "no error"
+    except ValueError as e:
+        refused_p0 = str(e)
+check("a 2-8 second document duration cannot be saved as a rule", "outside what PeakCut" in refused_p0, True)
+with ctx.as_user(USER):
+    MKEY, _mtags = creators.lib_add({"name": "Member-only campaign", "brief": "Join to see files."})
+    campaign_rules.save(MKEY["key"], {"fields": {"rights": {"value": "", "status": "unknown", "required": True}}})
+    mstate = autonomy.rule_state(MKEY["key"], USER)
+    mqueue = campaign_rules.review_queue(USER)
+mitem = next((x for x in mqueue["items"] if x["campaign_key"] == MKEY["key"]), {})
+check("a campaign with missing member-only material needs owner input",
+      (mstate["status"], bool(mstate["needs_owner_input"])), ("needs_owner_input", True))
+check("the owner review queue lists it with an upload handoff",
+      (bool(mitem), mitem.get("needs_document"), "Upload the member-only rules file" in str(mitem.get("handoff"))),
+      (True, True, True))
 
 # ---- summary
 print()

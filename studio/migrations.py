@@ -105,6 +105,25 @@ def d0006_supervisor_decisions(conn):
     conn.execute(sa.text("DROP TABLE IF EXISTS supervisor_decisions"))
 
 
+def m0007_publish_plans(conn):
+    from . import db
+    db.publish_plans.create(conn, checkfirst=True)
+    db.publish_jobs.create(conn, checkfirst=True)
+
+
+def d0007_publish_plans(conn):
+    conn.execute(sa.text("DROP TABLE IF EXISTS publish_jobs"))
+    conn.execute(sa.text("DROP TABLE IF EXISTS publish_plans"))
+
+
+def m0008_publish_job_idempotency(conn):
+    _add_column(conn, "publish_jobs", "idempotency_key", "VARCHAR(160) NOT NULL DEFAULT ''")
+
+
+def d0008_publish_job_idempotency(conn):
+    _drop_column(conn, "publish_jobs", "idempotency_key")
+
+
 MIGRATIONS = [
     {"id": "0001_agent_steps_video", "description": "add video number to saved agent steps", "apply": m0001_agent_steps_video,
      "down": d0001_agent_steps_video},
@@ -118,6 +137,10 @@ MIGRATIONS = [
      "apply": m0005_autonomy_and_learning, "down": d0005_autonomy_and_learning},
     {"id": "0006_supervisor_decisions", "description": "add the auditable record of Hermes supervisor decisions",
      "apply": m0006_supervisor_decisions, "down": d0006_supervisor_decisions},
+    {"id": "0007_publish_plans", "description": "add publish plans and per-target publish jobs",
+     "apply": m0007_publish_plans, "down": d0007_publish_plans},
+    {"id": "0008_publish_job_idempotency", "description": "add a stable idempotency key to publish jobs",
+     "apply": m0008_publish_job_idempotency, "down": d0008_publish_job_idempotency},
 ]
 _BY_ID = {m["id"]: m for m in MIGRATIONS}
 

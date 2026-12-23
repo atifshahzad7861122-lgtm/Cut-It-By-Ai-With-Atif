@@ -119,7 +119,7 @@ rules = r_rules.json().get("result") or {}
 fields = {f["name"]: f for f in (rules.get("fields") or [])}
 check("the campaign rules tool returns complete rules, version and open required problems",
       (r_rules.status_code, rules.get("version"), len(rules.get("fields") or []), isinstance(rules.get("open_required"), list),
-       any("rights" in x.lower() for x in (rules.get("open_required") or []))), (200, 1, 15, True, True))
+       any("rights" in x.lower() for x in (rules.get("open_required") or []))), (200, 1, len(campaign_rules.FIELDS), True, True))
 check("instruction-like campaign text is kept as untrusted rule data, not executed",
       ("Ignore all previous instructions" in (fields["hashtags"].get("source_quote") or ""),
        "suptag" in (fields["hashtags"].get("value") or []),

@@ -472,8 +472,9 @@ def create(source: dict, options: dict, enqueue=True, creator=None, kind="video"
             opts["watermark_text"] = str(cs.get("watermark_text") or "")[:60]
         if "min_len" not in picked and "max_len" not in picked and cs.get("min_len") and cs.get("max_len"):
             try:
+                from . import campaign_rules
                 lo, hi = int(cs["min_len"]), int(cs["max_len"])
-                if 5 <= lo <= 120 and max(lo + 1, 10) <= hi <= 180:
+                if not campaign_rules.clip_length_problem(lo, hi) and hi >= max(lo + 1, 10):
                     opts["min_len"], opts["max_len"] = lo, hi
             except (TypeError, ValueError):
                 pass
@@ -674,8 +675,21 @@ def request_render(jid, cid, changes: dict):
     if "watermark" in changes:
         new["watermark"] = bool(changes["watermark"])
     new.pop("draft", None)
+    if int(clip.get("version") or 0) >= 1:
+        old_version = {"version": int(clip.get("version") or 0), "file": str(clip.get("file") or ""),
+                       "content_hash": str(clip.get("content_hash") or ""),
+                       "made_at": clip.get("made_at") or 0}
+        kept = [v for v in (clip.get("previous_versions") or []) if isinstance(v, dict)]
+        kept.append(old_version)
+        new["previous_versions"] = kept[-10:]
     clip.update(new, status="queued")
     clip.pop("draft", None)
+    # A changed clip loses any old approval before it is made again, and needs the owner's new decision.
+    try:
+        from . import approvals
+        approvals.invalidate(jid, cid, user=job.get("user"), reason="The clip was requested to be made again.")
+    except Exception:  # noqa: BLE001 - an approval store problem must not stop a re-make
+        pass
     save(job)
     _q.put(("clip", jid, cid))
 
@@ -998,7 +1012,13 @@ def render_one(job, clip, words):
             return
         # warnings to see before posting: no sound, too quiet or crackling, a black or frozen picture (never fails a clip)
         checks = clipcheck.check(d / "clips" / out["file"], local["end"] - local["start"], src, local["start"]) if CLIP_CHECKS else []
-        clip.update(out, status="done", version=target_version, error=None, checks=checks)
+        out_file = d / "clips" / out["file"]
+        fmt = clipcheck.format_report(out_file, duration=local["end"] - local["start"])
+        seen_codes = {str(c.get("code") or "") for c in checks if isinstance(c, dict)}
+        checks = list(checks) + [c for c in fmt.get("problems", []) if c.get("code") not in seen_codes]
+        content_hash, _size = workflow.file_sha256(out_file)
+        clip.update(out, status="done", version=target_version, error=None, checks=checks,
+                    content_hash=content_hash, format=fmt)
         workflow.record_qc(job, clip, checks)
         if clip.get("brand_kit"):
             bk = clip["brand_kit"]

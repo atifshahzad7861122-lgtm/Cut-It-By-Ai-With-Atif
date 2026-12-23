@@ -132,6 +132,8 @@ check("owner input beats the guide and says owner input",
       ("Owner Name", "owner input"))
 check("brand hashtags come after required campaign hashtags",
       (gf["hashtags"]["value"][:3], gf["hashtags"]["provenance"]), (["BigCamp", "ad", "AtifBrand"], "campaign rule"))
+check("brand guide colour hex values are not taken as hashtags",
+      [t for t in gf["hashtags"]["value"] if t.lower() in ("112233", "ffaa00")], [])
 check("guide hash is kept for provenance", guided["brand_guide"]["hash"] == brand_kits.parse_guide(GUIDE)["hash"], True)
 
 # ---- 3. conflicts are validation failures, never silent rule rewrites

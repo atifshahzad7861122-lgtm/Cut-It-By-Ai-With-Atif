@@ -594,6 +594,10 @@ def check_publish_readiness(campaign_key: str, account_id: str, job_id: str, cli
     acc = next((a for a in accs if a["id"] == account_id), None)
     mode = safety.publish_mode()
     checks["publish_mode"] = mode
+    try:
+        checks["learning_policy_version"] = int(learning_policy(uid).get("version") or 0)
+    except Exception:  # noqa: BLE001 - learning policy is informational here, never a gate
+        checks["learning_policy_version"] = 0
     if mode != "live":
         reasons.append(f"Publish mode is {mode}; real posting is closed (fail-closed).")
     if settings.get("mode") != "bounded_auto":
@@ -821,6 +825,24 @@ def refresh_learning(apply: bool = False, owner_approved: bool = False, user=Non
             "recommendation_only": True,
             "limits": "Learning only suggests ranking, clip length/style, posting times and campaign fit. It never "
                       "changes safety, rights, approval, publishing or account settings."}
+
+
+def learning_policy(user=None) -> dict:
+    """The learning values the owner last approved for this account, or an empty policy. Read only."""
+    uid = _uid(user)
+    pol = _read_learning_policy(uid)
+    values = pol.get("values") if isinstance(pol.get("values"), dict) else {}
+    updated = 0.0
+    try:
+        updated = float(pol.get("updated_at") or 0)
+    except (TypeError, ValueError):
+        updated = 0.0
+    return {"applied": bool(values), "version": int(pol.get("version") or 0), "updated_at": updated,
+            "updated_at_text": _iso(updated, "UTC") if updated else "", "values": copy.deepcopy(values),
+            "source": str(pol.get("source") or ""), "profile_version": int(pol.get("profile_version") or 0),
+            "rolled_back_to": pol.get("rolled_back_to"),
+            "limits": "Learning values only shape ranking, clip length/style, posting-time suggestions and campaign "
+                      "fit. They never change rights, approval, caps, safety or publishing policy."}
 
 
 def rollback_learning(to_version: int = None, user=None) -> dict:
@@ -1166,6 +1188,7 @@ def _safe_cell(v):
 def _sheets(uid: str, date: str, base: dict, now: float) -> list:
     """The required six sheets, built from real local records. Unknown numbers stay blank, never zero."""
     start, end = drive._bounds(date)
+    from . import creators, earnings, revenue, source_discovery, warmup
     with ctx.as_user(uid):
         saved = [r for r in campaign_intel.saved(limit=200)
                  if float(r.get("first_seen") or 0) < end]
@@ -1178,6 +1201,42 @@ def _sheets(uid: str, date: str, base: dict, now: float) -> list:
             kit_list = brand_kits.list_kits()
         except Exception:  # noqa: BLE001 - a brand-kit read problem never breaks the report
             kit_list = []
+        try:
+            mine_campaigns = creators.lib_all()
+        except Exception:  # noqa: BLE001
+            mine_campaigns = []
+        try:
+            warmup_plan = warmup.plan(user=uid)
+        except Exception:  # noqa: BLE001
+            warmup_plan = {"accounts": []}
+        try:
+            prod_saved = production.saved(limit=200, user=uid)
+        except Exception:  # noqa: BLE001
+            prod_saved = []
+        try:
+            earn_records = earnings.records()
+        except Exception:  # noqa: BLE001
+            earn_records = []
+        try:
+            rev_summary = revenue.summary(uid)
+        except Exception:  # noqa: BLE001
+            rev_summary = {}
+        try:
+            source_disc = source_discovery.discover(limit=50, campaigns_limit=20, now=now)
+        except Exception:  # noqa: BLE001
+            source_disc = {"candidates": [], "ignored": []}
+    rule_cache = {}
+
+    def _rs(key):
+        key = str(key or "")
+        if key not in rule_cache:
+            try:
+                rule_cache[key] = rule_state(key, uid)
+            except Exception:  # noqa: BLE001
+                rule_cache[key] = {"version": 0, "hash": "", "completeness": 0,
+                                   "rights_status": "unknown", "status": "unknown"}
+        return rule_cache[key]
+
     # campaigns
     camp_rows = []
     today = _today(now, get_settings(uid).get("timezone", "local"))
@@ -1185,7 +1244,7 @@ def _sheets(uid: str, date: str, base: dict, now: float) -> list:
     rechecked_today = 0
     for r in saved:
         rec = r.get("record") or {}
-        rs = rule_state(r["key"], uid)
+        rs = _rs(r["key"])
         sc = score_campaign(r["key"], rec=normalize_campaign(rec), user=uid, now=now)
         first = float(r.get("first_seen") or 0)
         last = float(r.get("last_checked") or 0)
@@ -1239,7 +1298,7 @@ def _sheets(uid: str, date: str, base: dict, now: float) -> list:
             qc = "pass" if k.get("status") == "done" and not (k.get("checks") or {}).get("problems") else "check"
             if qc == "pass":
                 clips_qc += 1
-            rs = rule_state(j.get("campaign") or "")
+            rs = _rs(j.get("campaign") or "")
             link = drive.verified_link(uid, key) if m.get("sync_status") == "verified" and m.get("permission_verified") else ""
             post_st = ", ".join(sorted({p.get("status", "") for p in posts_by_clip.get((j["id"], k["id"]), [])})) or "not queued"
             bk = k.get("brand_kit") if isinstance(k.get("brand_kit"), dict) else {}
@@ -1310,7 +1369,342 @@ def _sheets(uid: str, date: str, base: dict, now: float) -> list:
                           _iso(p.get("posted_at"), "UTC") if p.get("posted_at") else "",
                           p.get("status", ""), p.get("error") or "", v if v is not None else "",
                           "platform reported" if v is not None else "", _iso(p.get("views_checked_at") or now, "UTC") if v is not None else "",
-                          "unknown", "unknown" if p.get("error_code") == "UNKNOWN_OUTCOME" else ""])
+                          "unknown", "unknown" if p.get("error_code") == "UNKNOWN_OUTCOME" else "",
+                          int(p.get("tries") or 0),
+                          json.dumps(p.get("stats") or {}, sort_keys=True) if p.get("stats") else ""])
+    def _nonneg(v):
+        try:
+            n = float(v)
+        except (TypeError, ValueError):
+            return None
+        return n if n >= 0 else None
+
+    def _ts_text(ts):
+        try:
+            t = float(ts or 0)
+        except (TypeError, ValueError):
+            t = 0.0
+        return _iso(t, "UTC") if t > 0 else ""
+
+    # ---- Campaign database: the Campaigns columns plus rules traceability
+    campaign_db_rows = []
+    for r, row in zip(saved, camp_rows):
+        rs = _rs(r["key"])
+        campaign_db_rows.append(list(row) + [rs.get("version", 0), rs.get("hash", "")])
+    campaign_db_header = ["Campaign ID", "Name", "Link", "Discovery date", "Creator count", "Creator count source",
+                          "Fetch timestamp", "Score", "Score explanation", "Rule completeness", "Rights status",
+                          "Platforms", "Deadline", "Selected status", "Blocker", "Source", "Budget remaining ratio",
+                          "Rules version", "Rules hash"]
+
+    # ---- Campaign rules: every field with status, provenance and quote
+    rule_rows = []
+    seen_rules = set()
+    rule_camps = [(r["key"], r.get("title") or "") for r in saved] + \
+                 [(e.get("key") or "", e.get("name") or "") for e in mine_campaigns]
+    for rkey, rtitle in rule_camps:
+        if not rkey or rkey in seen_rules:
+            continue
+        seen_rules.add(rkey)
+        try:
+            rec = campaign_rules.current(rkey, user=uid)
+            st = _rs(rkey)
+        except Exception:  # noqa: BLE001
+            continue
+        for name in campaign_rules.FIELDS:
+            f = (rec.get("fields") or {}).get(name) or {}
+            val = f.get("value")
+            if val is None or val == "":
+                val_text = ""
+            elif isinstance(val, (dict, list, bool)):
+                val_text = json.dumps(val, sort_keys=True, ensure_ascii=False)
+            else:
+                val_text = str(val)
+            rule_rows.append([rkey, rtitle, name, campaign_rules.LABELS.get(name, name), val_text,
+                              f.get("status", ""), "yes" if f.get("required") else "no", f.get("source", ""),
+                              f.get("source_quote", ""), f.get("source_url", ""),
+                              _ts_text(f.get("updated_at") or rec.get("updated_at")), rec.get("version", 0),
+                              rec.get("hash", ""), st.get("completeness", 0), st.get("rights_status", ""),
+                              st.get("status", "")])
+
+    # ---- Connected accounts and readiness (account registry + warm-up blockers)
+    warm_by_id = {w.get("account"): w for w in (warmup_plan.get("accounts") or []) if isinstance(w, dict)}
+    ready_rows = []
+    for a in acc_sum["accounts"]:
+        w = warm_by_id.get(a.get("id"), {})
+        elig = a.get("campaign_eligibility") or {}
+        allow = elig.get("allowlist") or []
+        kits_for_acc = a.get("brand_kits") or []
+        bk_status = ", ".join(f"{x.get('id', '')}:{x.get('status', '')}" for x in kits_for_acc[:5]) or "none"
+        ready_rows.append([a["id"], a.get("provider", ""), a["platform_label"], a.get("handle") or a.get("name") or a["id"],
+                           a.get("name") or a["id"], a.get("provider_account_id", ""),
+                           a.get("oauth_status") or a["connection_status"], a["connection_status"],
+                           a.get("scopes_summary", ""), a.get("token_status", ""), a.get("token_expires_at_text", ""),
+                           a.get("last_validated_text", ""), a.get("daily_cap"), a.get("min_gap_min"),
+                           ", ".join(str(x) for x in allow) if allow else "all campaigns", bk_status,
+                           a["last_post_text"], a["next_post_text"], a["blocker"] or "",
+                           w.get("stage", ""), w.get("age_days"), w.get("suggested_daily_cap"),
+                           w.get("suggested_min_gap_hours"), w.get("owner_day_limit"), w.get("owner_max_posts_per_day"),
+                           w.get("posted_7d"), w.get("posted_30d"), w.get("waiting"),
+                           "yes" if w.get("connection_expired") else "no", "yes" if w.get("paused") else "no",
+                           "; ".join(w.get("blockers") or []), "; ".join(w.get("steps") or []),
+                           (warmup_plan.get("note") or "") if warmup_plan else ""])
+
+    # ---- Source video records: URLs, rights evidence and duplicate evidence
+    src_rows = []
+    for c in (source_disc.get("candidates") or []):
+        dup = c.get("duplicate") if isinstance(c.get("duplicate"), dict) else {}
+        rights = c.get("rights") if isinstance(c.get("rights"), dict) else {}
+        ev = rights.get("evidence") if isinstance(rights.get("evidence"), dict) else {}
+        lc = c.get("link_check") if isinstance(c.get("link_check"), dict) else {}
+        rk = c.get("ranking") if isinstance(c.get("ranking"), dict) else {}
+        src_rows.append([c.get("campaign_key", ""), c.get("campaign_title", ""), c.get("url", ""),
+                         c.get("platform", ""), c.get("kind", ""), c.get("label", ""), c.get("origin", ""),
+                         c.get("source_text", ""), "yes" if dup.get("is_duplicate") else "no",
+                         dup.get("job_id", ""), dup.get("job_title", ""), ", ".join(dup.get("in_campaigns") or []),
+                         rights.get("state", ""), "yes" if rights.get("can_use") else "no", rights.get("plain", ""),
+                         ev.get("reference", ""), ev.get("note", ""), ev.get("confirmed_by", ""),
+                         ev.get("confirmed_at_text", ""), rk.get("score"),
+                         json.dumps(rk.get("parts") or {}, sort_keys=True), "; ".join(rk.get("why") or []),
+                         "yes" if lc.get("checked") else "no", lc.get("ok") if lc.get("checked") else "",
+                         lc.get("length_seconds") if lc.get("length_seconds") is not None else "",
+                         c.get("recommendation", ""), "; ".join(c.get("unknowns") or [])])
+    for ig in (source_disc.get("ignored") or []):
+        src_rows.append([ig.get("campaign_key", ""), ig.get("campaign_title", ""), ig.get("url", ""), "", "ignored",
+                         "", "", "", "no", "", "", "", "ignored", "no", ig.get("why") or ig.get("reason") or "",
+                         "", "", "", "", None, "", "", "no", "", "", "", ""])
+
+    # ---- Generated clips and clip quality reports (all jobs, plus saved QC where present)
+    gen_clip_rows, qc_rows = [], []
+    qc_by_key = {}
+    for rec in prod_saved:
+        body = rec.get("record") if isinstance(rec.get("record"), dict) else {}
+        if rec.get("kind") == "qc" and body.get("decision") in ("pass", "needs a look", "fail"):
+            qc_by_key[(str(rec.get("job_id") or ""), str(rec.get("clip_id") or ""))] = (rec, body)
+    for j in all_jobs:
+        rsj = _rs(j.get("campaign") or "")
+        for k in (j.get("clips") or []):
+            ckey = drive.clip_key(j["id"], k["id"])
+            m = media.get(ckey) or {}
+            link = drive.verified_link(uid, ckey) if m.get("sync_status") == "verified" and m.get("permission_verified") else ""
+            bk = k.get("brand_kit") if isinstance(k.get("brand_kit"), dict) else {}
+            fmt = k.get("format") if isinstance(k.get("format"), dict) else {}
+            kposts = posts_by_clip.get((j["id"], k["id"]), [])
+            post_st = ", ".join(sorted({p.get("status", "") for p in kposts})) or "not queued"
+            post_ids = ", ".join(str(p.get("id") or "") for p in kposts)
+            made = float(k.get("made_at") or j.get("created") or 0)
+            try:
+                dur = round(float(k.get("end") or 0) - float(k.get("start") or 0), 2)
+            except (TypeError, ValueError):
+                dur = ""
+            gen_clip_rows.append([j.get("campaign") or "", rsj.get("version", 0), rsj.get("hash", ""),
+                                  j.get("creator") or j.get("uploader") or "", j.get("title") or "", j["id"], k["id"],
+                                  k.get("title") or k.get("hook") or "", f"{k.get('start', 0):g}-{k.get('end', 0):g}s", dur,
+                                  k.get("file", ""), k.get("status", ""), _ts_text(made), k.get("version", 0),
+                                  k.get("content_hash", ""), json.dumps(fmt, sort_keys=True) if fmt else "",
+                                  bk.get("id", ""), bk.get("version", ""), bk.get("hash", ""), link, post_ids, post_st])
+            rec_pair = qc_by_key.get((str(j.get("id")), str(k.get("id"))))
+            if rec_pair:
+                rec, q = rec_pair
+                reasons = "; ".join(q.get("reasons") or [])
+                fix = q.get("fix") or ""
+                decision = q.get("decision") or ""
+                status = q.get("status") or k.get("status", "")
+                score = q.get("score")
+                band = q.get("band") or ""
+                branding = q.get("branding") if isinstance(q.get("branding"), dict) else {}
+                brandkit = q.get("brand_kit") if isinstance(q.get("brand_kit"), dict) else {}
+                chash = q.get("content_hash") or k.get("content_hash", "")
+                dup = q.get("duplicate") if isinstance(q.get("duplicate"), dict) else {}
+                qfmt = q.get("format") if isinstance(q.get("format"), dict) else fmt
+                checks = q.get("checks") if isinstance(q.get("checks"), list) else (k.get("checks") or [])
+                comp = q.get("compliance") if isinstance(q.get("compliance"), dict) else {}
+                unknown_qc = "; ".join(q.get("unknowns") or [])
+                last_c, first_s = q.get("last_checked"), rec.get("first_seen")
+            else:
+                raw_checks = k.get("checks") if isinstance(k.get("checks"), list) else []
+                problems = []
+                for ch in raw_checks:
+                    if isinstance(ch, dict) and ch.get("problems"):
+                        problems.append(str(ch.get("name") or ch.get("kind") or "check") + ": " + str(ch.get("problems")))
+                decision = "not reviewed"
+                if k.get("status") == "error":
+                    decision, problems = "fail", [k.get("error") or "Clip failed."]
+                reasons = "; ".join(problems) or "Not reviewed yet."
+                fix = "open Clip Quality review" if decision == "not reviewed" else "make it again"
+                status, score, band = k.get("status", ""), k.get("score"), ""
+                branding, brandkit, chash = {}, {}, k.get("content_hash", "")
+                dup, qfmt, checks, comp = {}, fmt, raw_checks, {}
+                unknown_qc, last_c, first_s = "", None, None
+            qc_rows.append([j.get("campaign") or "", j.get("title") or "", j["id"], k["id"],
+                            k.get("title") or k.get("hook") or "", decision, status, score if score is not None else "",
+                            band, reasons, fix, "yes" if branding.get("matched") else ("no" if branding.get("matched") is False else ""),
+                            "; ".join(branding.get("issues") or []),
+                            "yes" if brandkit.get("matched") else ("no" if brandkit.get("matched") is False else ""),
+                            "; ".join(brandkit.get("issues") or []), chash,
+                            "yes" if dup.get("checked") else "no", "yes" if dup.get("is_duplicate") else "no",
+                            "; ".join(f"{x.get('job_id', '')}/{x.get('clip_id', '')}" for x in (dup.get("matches") or [])),
+                            json.dumps(qfmt, sort_keys=True) if qfmt else "", "yes" if qfmt.get("checked") else "no",
+                            "; ".join(str(fp.get("text") or fp.get("code") or fp) for fp in (qfmt.get("problems") or [])),
+                            json.dumps(checks, sort_keys=True)[:2000] if checks else "",
+                            str(comp.get("text_checked", "")), str(comp.get("visual_checked", "")),
+                            str(comp.get("audio_checked", "")), comp.get("note", ""), unknown_qc,
+                            _ts_text(last_c), _ts_text(first_s)])
+
+    # ---- Publishing records (every queued or posted row with IDs and outcome flags)
+    pub_records = []
+    for p in posts:
+        pub_records.append([p.get("id", ""), p.get("job", "") + "/" + p.get("clip", ""), p.get("campaign") or "",
+                            p.get("creator") or "", p.get("platform", ""), p.get("account", ""),
+                            p.get("account_name", ""), p.get("remote_id") or "", p.get("status", ""),
+                            _ts_text(p.get("created")), _ts_text(p.get("due_at")), _ts_text(p.get("posted_at")),
+                            _ts_text(p.get("uploaded_at")), int(p.get("tries") or 0), p.get("error_code") or "",
+                            p.get("error") or "",
+                            "yes" if (p.get("unknown_outcome") or p.get("error_code") == "UNKNOWN_OUTCOME") else "no",
+                            "yes" if p.get("dry_run") else "no", p.get("url") or "", p.get("artifact_id") or ""])
+
+    # ---- Post performance (reported metrics only; missing watch/retention is explicit)
+    post_perf_rows = []
+    pt_watch_reported = 0
+    pt_ret_reported = 0
+    miss_text = "not reported/unavailable"
+    for p in posts:
+        if p.get("status") != "posted":
+            continue
+        stats = p.get("stats") if isinstance(p.get("stats"), dict) else {}
+        v = _nonneg(p.get("views"))
+        wt = _nonneg(stats.get("watch_time_seconds"))
+        raw_ret = stats.get("retention_percent") if stats.get("retention_percent") is not None else stats.get("average_view_percentage")
+        ret = _nonneg(raw_ret)
+        avg = _nonneg(stats.get("average_view_duration_seconds"))
+        if wt is not None:
+            pt_watch_reported += 1
+        if ret is not None:
+            pt_ret_reported += 1
+
+        def _shown(x):
+            if x is None:
+                return miss_text
+            return int(x) if float(x).is_integer() else x
+
+        post_perf_rows.append([p.get("id", ""), p.get("job", "") + "/" + p.get("clip", ""), p.get("campaign") or "",
+                               p.get("platform", ""), p.get("account", ""), p.get("account_name", ""),
+                               _ts_text(p.get("posted_at")), _shown(v), "platform reported" if v is not None else miss_text,
+                               _ts_text(p.get("views_checked_at") or stats.get("fetched_at")),
+                               _shown(_nonneg(stats.get("likes"))), _shown(_nonneg(stats.get("comments"))),
+                               _shown(_nonneg(stats.get("shares"))), _shown(wt),
+                               "reported" if wt is not None else miss_text, _shown(ret),
+                               "reported" if ret is not None else miss_text, _shown(avg),
+                               "reported" if avg is not None else miss_text,
+                               stats.get("source") or ("platform API" if stats else ""),
+                               json.dumps(stats, sort_keys=True)[:2000] if stats else ""])
+
+    # ---- Earnings: automatic estimates (from views x rate) and evidence records kept separate
+    name_by_cid = {str(c.get("campaign_id") or ""): c.get("name", "") for c in (rev_summary.get("campaigns") or [])}
+    earn_sheet_rows = []
+    for c in (rev_summary.get("campaigns") or []):
+        auto_amt = float(c.get("estimated_auto") or 0)
+        if auto_amt > 0:
+            earn_sheet_rows.append(["auto:" + str(c.get("campaign_id") or ""), "estimated", c.get("campaign_id"),
+                                    c.get("name", ""), "", "", auto_amt, c.get("currency") or "USD", c.get("views", 0),
+                                    c.get("rate_per_1000", 0),
+                                    "worked out from attributed views x campaign rate ("
+                                    + str(c.get("rate_source") or "no known rate") + ")",
+                                    "", "", "", "", "", "", "", "", "", "", _ts_text(now)])
+    for r in earn_records:
+        ev = r.get("evidence") if isinstance(r.get("evidence"), dict) else {}
+        pay = r.get("payment") if isinstance(r.get("payment"), dict) else {}
+        cid = str(r.get("campaign_id") or "")
+        earn_sheet_rows.append([r.get("id", ""), r.get("state", ""), cid, name_by_cid.get(cid, ""),
+                                r.get("creator_id", ""), r.get("account_id", ""), r.get("amount"),
+                                r.get("currency") or "USD", "", "", r.get("note") or "", ev.get("reference", ""),
+                                ev.get("date", ""), ev.get("amount", ""), ev.get("currency", ""), ev.get("file", ""),
+                                pay.get("reference", ""), pay.get("date", ""), pay.get("amount", ""),
+                                pay.get("currency", ""), pay.get("file", ""), _ts_text(r.get("created"))])
+
+    # ---- Operational errors: failed posts, jobs, clips, Drive uploads and refused/failed log events
+    err_rows = []
+
+    def _add_err(ts, kind, status, camp, job, clip, post, acct, code, msg, ref, nxt=""):
+        err_rows.append([_ts_text(ts), kind, status, camp or "", job or "", clip or "", post or "", acct or "",
+                         code or "", msg or "", ref or "", nxt or ""])
+
+    for p in posts:
+        if p.get("status") == "failed" or p.get("error_code") == "UNKNOWN_OUTCOME" or p.get("unknown_outcome") or p.get("status") == "unknown":
+            _add_err(p.get("updated_at") or p.get("posted_at") or p.get("created") or now, "post", p.get("status", ""),
+                     p.get("campaign") or "", p.get("job") or "", p.get("clip") or "", p.get("id") or "",
+                     p.get("account") or "", p.get("error_code") or "", p.get("error") or "", p.get("remote_id") or "",
+                     "check the account before retrying" if p.get("error_code") == "UNKNOWN_OUTCOME" else "review the queue")
+    for j in all_jobs:
+        if str(j.get("status") or "") in ("failed", "error") or j.get("error_code"):
+            _add_err(j.get("updated_at") or j.get("created") or now, "video job", j.get("status", ""),
+                     j.get("campaign") or "", j.get("id") or "", "", "", "", j.get("error_code") or "",
+                     j.get("error") or "", j.get("source", {}).get("url", "") if isinstance(j.get("source"), dict) else "",
+                     "check the video source")
+        for k in (j.get("clips") or []):
+            if k.get("status") == "error":
+                _add_err(k.get("updated_at") or k.get("made_at") or j.get("created") or now, "clip", "error",
+                         j.get("campaign") or "", j.get("id") or "", k.get("id") or "", "", "",
+                         k.get("error_code") or "", k.get("error") or "", k.get("file") or "", "make or delete the clip")
+    for m in raw_drive_rows:
+        if m.get("sync_status") == "failed":
+            _add_err(m.get("updated_at") or m.get("created_at") or now, "drive upload", "failed", "", "", "", "",
+                     "", m.get("error_code") or "", m.get("error") or "Drive upload failed", m.get("key") or "",
+                     "retry Drive sync")
+    try:
+        log_file = config.DATA_DIR / "logs" / "ops.jsonl"
+        if log_file.is_file():
+            for line in log_file.read_text(encoding="utf-8").splitlines()[-300:]:
+                try:
+                    rec = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(rec, dict):
+                    continue
+                ev = str(rec.get("event") or "")
+                detail = json.dumps({k: v for k, v in rec.items() if k not in ("t", "event", "request_id")}, default=str)
+                if any(w in (ev + " " + detail).lower() for w in ("fail", "error", "refused", "blocked", "denied")):
+                    _add_err(rec.get("t") or now, "ops log", ev, rec.get("campaign_key") or "",
+                             rec.get("job_id") or rec.get("run") or "", "", "", "", rec.get("error_code") or "",
+                             detail[:500], rec.get("request_id") or "", "")
+    except Exception:  # noqa: BLE001 - a log read problem never breaks the report
+        pass
+    err_rows.sort(key=lambda row: str(row[0]), reverse=True)
+    err_rows = err_rows[:500]
+
+    # ---- Weekly summary rows (last 7 days ending report date, from local records)
+    weekly_rows = []
+    try:
+        d_end = datetime.date.fromisoformat(date)
+    except ValueError:
+        d_end = datetime.date.today()
+    day_counts = []
+    for offset in range(6, -1, -1):
+        day = (d_end - datetime.timedelta(days=offset)).isoformat()
+        s, e = drive._bounds(day)
+        made = sum(1 for j in all_jobs for k in (j.get("clips") or [])
+                   if k.get("status") == "done" and s <= float(k.get("made_at") or j.get("created") or 0) < e)
+        posted_d = [p for p in posts if p.get("status") == "posted" and s <= float(p.get("posted_at") or 0) < e]
+        failed_d = [p for p in posts if p.get("status") == "failed"
+                    and s <= float(p.get("updated_at") or p.get("posted_at") or p.get("created") or 0) < e]
+        known = [x for p in posted_d if (x := _nonneg(p.get("views"))) is not None]
+        dc = {"clips": made, "posted": len(posted_d), "failed": len(failed_d),
+              "views": sum(known), "known": len(known), "not_reported": len(posted_d) - len(known)}
+        day_counts.append((day, dc))
+        for metric, key in (("Clips generated", "clips"), ("Posts published", "posted"),
+                            ("Failed posts", "failed"), ("Reported views (known posts)", "views"),
+                            ("Posts without reported views", "not_reported")):
+            weekly_rows.append(["Weekly day", day, metric, dc[key], ""])
+    if day_counts:
+        total_views = sum(dc["views"] for _, dc in day_counts)
+        period = f"{day_counts[0][0]} to {day_counts[-1][0]}"
+        for metric, val, note in (("Clips generated", sum(dc["clips"] for _, dc in day_counts), ""),
+                                  ("Posts published", sum(dc["posted"] for _, dc in day_counts), ""),
+                                  ("Failed posts", sum(dc["failed"] for _, dc in day_counts), ""),
+                                  ("Reported views (known posts)", total_views,
+                                   f"{sum(dc['known'] for _, dc in day_counts)} post(s) reported views"),
+                                  ("Posts without reported views", sum(dc["not_reported"] for _, dc in day_counts), "")):
+            weekly_rows.append(["Weekly total", period, metric, val, note])
+
     # learning
     learn_rows = []
     for h in reversed(hist):
@@ -1360,8 +1754,22 @@ def _sheets(uid: str, date: str, base: dict, now: float) -> list:
         ["Drive verified uploads", drive_ok], ["Drive failed uploads", drive_failed],
         ["Drive pending uploads", drive_pending],
         ["Account creation note", acc_sum["note"]],
+        ["Scheduled posts still waiting", len(waiting_posts)],
+        ["Unknown upload outcomes (manual check)", len(unknown)],
+        ["Drive sync status", f"verified={drive_ok}; pending={drive_pending}; failed={drive_failed}"],
+        ["Estimated rewards (views x rate plus manual estimates)", rev_summary.get("estimated_rewards", 0)],
+        ["Confirmed rewards (statement evidence)", rev_summary.get("confirmed_rewards", 0)],
+        ["Paid earnings (payment evidence)", rev_summary.get("paid_earnings", 0)],
+        ["Post performance: watch time reported posts", pt_watch_reported],
+        ["Post performance: retention reported posts", pt_ret_reported],
+        ["Post performance note", "Watch time and retention stay 'not reported/unavailable' unless the platform's official API reports them."],
+        ["Operational error rows", len(err_rows)],
     ]
-    return [
+    daily_weekly_rows = [["Scope", "Date or period", "Metric", "Value", "Note"]]
+    for row in summary_rows[1:]:
+        daily_weekly_rows.append(["Daily", date, row[0], row[1], "Report date"])
+    daily_weekly_rows.extend(weekly_rows)
+    out = [
         ("Daily Summary", summary_rows),
         ("Campaigns", [["Campaign ID", "Name", "Link", "Discovery date", "Creator count", "Creator count source",
                         "Fetch timestamp", "Score", "Score explanation", "Rule completeness", "Rights status",
@@ -1380,11 +1788,61 @@ def _sheets(uid: str, date: str, base: dict, now: float) -> list:
                          "Clipper template", "Drive asset links", "Drive asset files", "Stale reason"]] + kit_rows),
         ("Posts and Metrics", [["Post ID", "URL", "Platform", "Account", "Campaign", "Clip", "Scheduled time",
                                 "Published time", "Status", "Error", "Views/metrics", "Metrics source",
-                                "Metrics timestamp", "Payout status", "Unknown outcome"]] + post_rows),
+                                "Metrics timestamp", "Payout status", "Unknown outcome", "Retries",
+                                "Metrics details"]] + post_rows),
         ("Learning", [["Date", "Version", "Kind", "Changed keys", "Evidence sample size", "Sample size",
                        "Outcome source", "Old value", "New value", "Explanation", "Owner approval status"]]
          + learn_rows),
+        ("Campaign database", [campaign_db_header] + campaign_db_rows),
+        ("Campaign rules", [["Campaign ID", "Campaign", "Field", "Label", "Value", "Status", "Required",
+                              "Source", "Source quote", "Source URL", "Updated", "Rules version", "Rules hash",
+                              "Rule completeness", "Rights status", "Rule state"]] + rule_rows),
+        ("Connected accounts readiness", [["Account ID", "Provider", "Platform", "Handle/name", "Name",
+                                            "Provider account ID", "OAuth status", "Connection status", "Scopes summary",
+                                            "Token status", "Token expiry", "Last validation", "Daily cap",
+                                            "Min gap (min)", "Campaign eligibility", "Brand-kit status", "Last post",
+                                            "Next post", "Account blocker", "Warm-up stage", "Age (days)",
+                                            "Suggested daily cap", "Suggested min gap (hours)", "Owner day limit",
+                                            "Owner max posts/day", "Posted last 7 days", "Posted last 30 days",
+                                            "Waiting posts", "Connection expired", "Paused", "Warm-up blockers",
+                                            "Warm-up steps", "Warm-up note"]] + ready_rows),
+        ("Source video records", [["Campaign ID", "Campaign", "Source URL", "Platform", "Kind", "Label", "Origin",
+                                    "Source text", "Duplicate", "Duplicate job ID", "Duplicate job title",
+                                    "Duplicate in campaigns", "Rights state", "Rights can use", "Rights note",
+                                    "Rights reference", "Rights note detail", "Rights confirmed by",
+                                    "Rights confirmed at", "Rank score", "Rank parts", "Rank why", "Link checked",
+                                    "Link ok", "Link length (s)", "Recommendation", "Unknowns"]] + src_rows),
+        ("Generated clips", [["Campaign ID", "Rules version", "Rules hash", "Creator/Source", "Source video",
+                               "Video ID", "Clip ID", "Title", "Timecodes", "Duration (s)", "File", "Status",
+                               "Made at", "Clip version", "Content hash", "Format", "Brand kit ID",
+                               "Brand kit version", "Brand kit hash", "Drive link", "Post IDs", "Post status"]]
+         + gen_clip_rows),
+        ("Clip quality reports", [["Campaign ID", "Source video", "Video ID", "Clip ID", "Title", "Decision",
+                                    "Status", "Score", "Band", "Reasons", "Fix", "Branding matched",
+                                    "Branding issues", "Brand kit matched", "Brand kit issues", "Content hash",
+                                    "Duplicate checked", "Is duplicate", "Duplicate matches", "Format detail",
+                                    "Format checked", "Format problems", "Checks", "Text checked", "Visual checked",
+                                    "Audio checked", "Compliance note", "Unknowns", "Last checked", "First seen"]]
+         + qc_rows),
+        ("Publishing records", [["Post ID", "Job/Clip ID", "Campaign ID", "Creator ID", "Platform", "Account ID",
+                                  "Account", "Provider post ID", "Status", "Created", "Scheduled", "Published",
+                                  "Uploaded", "Retries", "Error code", "Error", "Unknown outcome", "Dry run",
+                                  "URL", "Artifact ID"]] + pub_records),
+        ("Post performance", [["Post ID", "Job/Clip ID", "Campaign ID", "Platform", "Account ID", "Account",
+                                "Published at", "Views", "Views source", "Metrics timestamp", "Likes", "Comments",
+                                "Shares", "Watch time (s)", "Watch time status", "Retention (%)",
+                                "Retention status", "Average view duration (s)", "Average view duration status",
+                                "Stats source", "Metrics detail"]] + post_perf_rows),
+        ("Earnings", [["Record ID", "State", "Campaign ID", "Campaign", "Creator ID", "Account ID", "Amount",
+                       "Currency", "Views basis", "Rate per 1,000", "Basis/note", "Evidence reference",
+                       "Evidence date", "Evidence amount", "Evidence currency", "Evidence file",
+                       "Payment reference", "Payment date", "Payment amount", "Payment currency", "Payment file",
+                       "Created at"]] + earn_sheet_rows),
+        ("Operational errors", [["Time", "Type", "Status/event", "Campaign ID", "Video ID", "Clip ID", "Post ID",
+                                  "Account ID", "Error code", "Message", "Reference", "Next step"]] + err_rows),
+        ("Daily and weekly summaries", daily_weekly_rows),
     ]
+    return [(name, [[_safe_cell(c) for c in row] for row in rows]) for name, rows in out]
 
 
 def jobs_list():

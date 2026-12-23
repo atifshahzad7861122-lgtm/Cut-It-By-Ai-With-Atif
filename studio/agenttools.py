@@ -258,6 +258,11 @@ def _sources_discover(args):
     return source_discovery.discover(campaign_key=args.get("campaign_key") or "", limit=args.get("limit") or 20)
 
 
+def _sources_rights(args):
+    from . import source_discovery
+    return source_discovery.rights_records(campaign_key=args.get("campaign_key") or "")
+
+
 def _videos_evaluate(args):
     from . import video_intel
     return video_intel.evaluate(job_id=args.get("job_id") or "", limit=args.get("limit") or 10)
@@ -409,9 +414,165 @@ def _autonomy_report(args):
             "campaigns": len(rep.get("campaigns") or []), "clips": len(rep.get("clips") or [])}
 
 
+def _warmup_plan(args):
+    from . import warmup
+    return warmup.plan(account=args.get("account") or "")
+
+
+def _readiness_check(args):
+    from . import readiness
+    return readiness.check(account=args.get("account") or "", campaign_key=args.get("campaign_key") or "")
+
+
+def _deployment_verify(args):
+    from . import deployment
+    return deployment.verify()
+
+
 def _accounts_list(args):
     from . import autonomy
     return autonomy.account_summary()
+
+
+def _list_connected_accounts(args):
+    """Safe account metadata with simple filters. Never includes tokens, refresh tokens or client secrets."""
+    from . import accounts, adapters
+    platform = str(args.get("platform") or "").strip().lower()
+    status = str(args.get("status") or "").strip().lower()
+    campaign = str(args.get("campaign") or "").strip()
+    search = str(args.get("search") or "").strip().lower()
+    wants_paused = _yes(args.get("include_paused"))
+    out = []
+    for a in accounts.list_accounts():
+        if platform and a.get("platform") != platform:
+            continue
+        if status == "paused" and not a.get("paused"):
+            continue
+        if status and status != "paused" and (a.get("connection_status") or "") != status:
+            continue
+        if not wants_paused and status != "paused" and a.get("paused"):
+            continue
+        allow = (a.get("campaign_eligibility") or {}).get("allowlist") or []
+        if campaign and allow and campaign not in allow:
+            continue
+        if search and search not in str(a.get("name") or "").lower() and search not in str(a.get("handle") or "").lower():
+            continue
+        caps = adapters.CAPABILITIES.get(a.get("platform"), {})
+        out.append({"id": a.get("id"), "platform": a.get("platform"), "name": a.get("name"),
+                    "handle": a.get("handle") or "", "connection_status": a.get("connection_status"),
+                    "token_status": a.get("token_status"), "paused": bool(a.get("paused")),
+                    "approved_for_live": bool(a.get("approved_for_live")),
+                    "limits": a.get("limits"), "campaign_eligibility": a.get("campaign_eligibility"),
+                    "scopes": a.get("scopes") or [], "last_error": a.get("last_error") or "",
+                    "capabilities": sorted(k for k, v in caps.items() if v is True)})
+    return {"accounts": out, "count": len(out)}
+
+
+def _get_account_health(args):
+    from . import accounts, adapters
+    acc = accounts.get(args["account_id"])
+    if not acc:
+        raise LookupError(args["account_id"])
+    health = adapters.adapter_for(acc.get("platform")).get_account_health(acc)
+    health["name"] = acc.get("name") or acc.get("id")
+    health["capabilities"] = adapters.capabilities_public().get(acc.get("platform"), {})
+    return health
+
+
+def _select_accounts(args):
+    """Pick accounts that match simple criteria, with the reason each skipped one is left out."""
+    from . import accounts, adapters
+    platform = str(args.get("platform") or "").strip().lower()
+    campaign = str(args.get("campaign") or "").strip()
+    include_paused = _yes(args.get("include_paused"))
+    try:
+        limit = int(args.get("limit") or 100)
+    except (TypeError, ValueError):
+        raise ValueError("limit must be a whole number.")
+    limit = max(1, min(500, limit))
+    chosen, left_out = [], []
+    for a in accounts.list_accounts():
+        aid = a.get("id")
+        if platform and a.get("platform") != platform:
+            continue
+        reason = ""
+        if accounts._connection_status(a) != "connected":
+            reason = "ACCOUNT_CONNECTION_EXPIRED"
+        elif a.get("paused") and not include_paused:
+            reason = "ACCOUNT_PAUSED"
+        elif campaign and not accounts.eligible_for_campaign(aid, campaign):
+            reason = "ACCOUNT_NOT_ELIGIBLE"
+        elif not adapters.supports_publish(a.get("platform")):
+            reason = "UNSUPPORTED_PLATFORM"
+        if reason:
+            left_out.append({"id": aid, "name": a.get("name"), "platform": a.get("platform"), "reason": reason})
+            continue
+        if len(chosen) < limit:
+            chosen.append({"id": aid, "name": a.get("name"), "platform": a.get("platform"),
+                           "approved_for_live": bool(a.get("approved_for_live"))})
+    return {"accounts": chosen, "ids": [a["id"] for a in chosen], "skipped": left_out,
+            "note": "Selection only; nothing was queued or approved."}
+
+
+def _create_publish_plan(args):
+    from . import publish_plans
+    ids = [a.strip() for a in str(args.get("accounts") or "").split(",") if a.strip()]
+    if not ids:
+        raise ValueError("Name at least one account for the publish plan.")
+    sched = args.get("scheduled_at") or None
+    targets = [{"account_id": aid, "visibility": args.get("visibility") or "", "scheduled_at": sched}
+               for aid in ids[:500]]
+    return publish_plans.create_plan(args["job_id"], args["clip_id"], targets,
+                                    requires_approval=(args.get("requires_approval") or "true").strip().lower()
+                                    not in ("0", "false", "no"),
+                                    visibility=args.get("visibility") or "")
+
+
+def _validate_publish_plan(args):
+    from . import publish_plans
+    return publish_plans.validate_plan(args["plan_id"])
+
+
+def _request_publish_approval(args):
+    from . import publish_plans
+    return publish_plans.request_approval(args["plan_id"], note=args.get("note") or "",
+                                          asked_by=current().get("label") or "Agent")
+
+
+def _execute_publish_plan(args):
+    from . import publish_plans
+    return publish_plans.execute_plan(args["plan_id"])
+
+
+def _pause_account(args):
+    from . import accounts
+    return accounts.set_paused(args["account_id"], True)
+
+
+def _resume_account(args):
+    from . import accounts
+    return accounts.set_paused(args["account_id"], False)
+
+
+def _retry_publish_job(args):
+    from . import posting, publish_plans
+    if args.get("plan_id"):
+        return publish_plans.retry_job(args["plan_id"], account_id=args.get("account_id") or "",
+                                       post_id=args.get("job_id") or "")
+    if not args.get("job_id"):
+        raise ValueError("Give the queue post id in job_id, or a plan_id with account_id.")
+    posting.retry(args["job_id"])
+    return {"ok": True, "job_id": args["job_id"], "state": "scheduled"}
+
+
+def _get_publish_status(args):
+    from . import publish_plans
+    return publish_plans.status(args["plan_id"])
+
+
+def _stop_all_publishing(args):
+    from . import posting
+    return posting.stop_all(scope=args.get("scope") or "all", user=ctx.uid())
 
 
 def _campaign_rules_get(args):
@@ -583,9 +744,14 @@ TOOLS = {
                                   "limit": "how many candidates, 1 to 50 (20)"},
                          "run": _sources_discover,
                          "summary": "Candidate source videos and channels for saved campaigns, found in public briefs, "
-                                    "existing videos and saved streamers. Every candidate says what rights you must "
-                                    "confirm and whether the source is already in your videos. It opens nothing, "
-                                    "starts nothing and publishes nothing."},
+                                    "existing videos and saved streamers, ranked with plain reasons. Every candidate "
+                                    "says what rights you must confirm and whether the source is already in your "
+                                    "videos. It opens nothing, starts nothing and publishes nothing."},
+    "sources_rights": {"scope": "read", "write": False,
+                       "args": {"campaign_key": "only this campaign's confirmations (optional)"},
+                       "run": _sources_rights,
+                       "summary": "The owner's saved reuse-rights confirmations with their written reference. "
+                                  "Read only; an agent cannot confirm rights."},
     "videos_evaluate": {"scope": "read", "write": False,
                         "args": {"job_id": "one video's id (optional)",
                                  "limit": "how many videos, 1 to 25 (10)"},
@@ -702,9 +868,96 @@ TOOLS = {
     "autonomy_report": {"scope": "read", "write": False, "args": {}, "run": _autonomy_report,
                          "summary": "Today's safe daily report summary and sheet names. Unknown numbers stay blank. "
                                     "Read only; it exports no secrets or tokens."},
+    "warmup_plan": {"scope": "read", "write": False,
+                    "args": {"account": "one connected account id (optional)"},
+                    "run": _warmup_plan,
+                    "summary": "Suggested calm warm-up posting limits per connected account from account age, posted "
+                               "history and owner caps. Read only; it automates no engagement and posts nothing."},
+    "readiness_check": {"scope": "read", "write": False,
+                        "args": {"account": "one connected account id (optional)",
+                                 "campaign_key": "a campaign key for its branding profile (optional)"},
+                        "run": _readiness_check,
+                        "summary": "Read-only checklist of branding profile completeness, OAuth health, scopes, "
+                                   "posting limits and warnings. Official platform warnings stay not_verified; it "
+                                   "makes no network calls and changes nothing."},
+    "deployment_verify": {"scope": "read", "write": False, "args": {}, "run": _deployment_verify,
+                          "summary": "Safe read-only deployment checklist: config, database, data folder, video "
+                                     "tools, publish mode and saved account state. No secret value is shown."},
     "accounts_list": {"scope": "read", "write": False, "args": {}, "run": _accounts_list,
                       "summary": "Connected owner accounts with platform, connection status, campaign eligibility "
                                  "and blocker. Read only; PeakCut creates no accounts."},
+    "list_connected_accounts": {"scope": "read", "write": False,
+                                 "args": {"platform": "youtube, instagram, tiktok or empty for all (optional)",
+                                          "status": "connected, needs_reconnect, connection_expired or paused (optional)",
+                                          "campaign": "only accounts allowed this campaign key (optional)",
+                                          "search": "part of the name or handle (optional)",
+                                          "include_paused": "true to include paused accounts (optional)"},
+                                 "run": _list_connected_accounts,
+                                 "summary": "Safe connected account list with status, limits, scopes and capability "
+                                            "names. Never includes tokens. Read only."},
+    "get_account_health": {"scope": "read", "write": False,
+                            "args": {"account_id": "the connected account id"},
+                            "required": ["account_id"], "run": _get_account_health,
+                            "summary": "Health of one account: connection, token, scopes, limits, approval and "
+                                       "missing permissions. Read only."},
+    "select_accounts": {"scope": "read", "write": False,
+                         "args": {"platform": "only this platform (optional)",
+                                  "campaign": "only accounts allowed this campaign key (optional)",
+                                  "include_paused": "true to include paused accounts (optional)",
+                                  "limit": "how many ids to return, 1 to 500 (100)"},
+                         "run": _select_accounts,
+                         "summary": "Pick accounts that match the criteria, with the reason each skipped one was "
+                                    "left out. Changes nothing."},
+    "create_publish_plan": {"scope": "jobs:write", "write": True,
+                            "args": {"job_id": "the video", "clip_id": "the clip",
+                                     "accounts": "comma list of target account ids",
+                                     "visibility": "private, unlisted or public (optional)",
+                                     "scheduled_at": "Unix time to post at (optional)",
+                                     "requires_approval": "true (default) or false"},
+                            "required": ["job_id", "clip_id", "accounts"], "run": _create_publish_plan,
+                            "summary": "Make a validated publish plan for one clip and many accounts. Each target "
+                                       "is checked now; ineligible targets are listed as skipped with a reason. "
+                                       "Nothing is queued and nothing is sent until execute_publish_plan, and only "
+                                       "after the owner approves."},
+    "validate_publish_plan": {"scope": "read", "write": False,
+                              "args": {"plan_id": "the publish plan id"},
+                              "required": ["plan_id"], "run": _validate_publish_plan,
+                              "summary": "Check a publish plan again against current accounts, safety mode and "
+                                         "media. Read only."},
+    "request_publish_approval": {"scope": "jobs:write", "write": True,
+                                 "args": {"plan_id": "the publish plan id", "note": "optional note for the owner"},
+                                 "required": ["plan_id"], "run": _request_publish_approval,
+                                 "summary": "Ask the owner to approve the plan's clip for its eligible accounts. "
+                                            "Only the owner can approve."},
+    "execute_publish_plan": {"scope": "jobs:write", "write": True,
+                             "args": {"plan_id": "the publish plan id"},
+                             "required": ["plan_id"], "run": _execute_publish_plan,
+                             "summary": "Queue one independent post per target that has an owner approval. A "
+                                        "failure on one account never cancels the others."},
+    "pause_account": {"scope": "jobs:write", "write": True,
+                      "args": {"account_id": "the connected account id"},
+                      "required": ["account_id"], "run": _pause_account,
+                      "summary": "Pause one account so it gets no new posts. Queued posts are held safely."},
+    "resume_account": {"scope": "jobs:write", "write": True,
+                       "args": {"account_id": "the connected account id"},
+                       "required": ["account_id"], "run": _resume_account,
+                       "summary": "Resume one paused account."},
+    "retry_publish_job": {"scope": "jobs:write", "write": True,
+                          "args": {"job_id": "the queue post id to retry", "plan_id": "the publish plan id (optional)",
+                                   "account_id": "the account to retry in that plan (optional)"},
+                          "run": _retry_publish_job,
+                          "summary": "Retry one failed publish job. Unknown upload outcomes are never retried."},
+    "get_publish_status": {"scope": "read", "write": False,
+                           "args": {"plan_id": "the publish plan id"},
+                           "required": ["plan_id"], "run": _get_publish_status,
+                           "summary": "Per-target publish status for a plan: scheduled, running, successful, "
+                                      "failed, retrying and skipped counts, with partial-success state."},
+    "stop_all_publishing": {"scope": "jobs:write", "write": True,
+                            "args": {"scope": "all (optional)"},
+                            "run": _stop_all_publishing,
+                            "summary": "Emergency stop: hold every waiting post and refuse new queue entries "
+                                       "until the owner resumes publishing in Connected accounts."},
+
     "campaign_rules_get": {"scope": "read", "write": False,
                            "args": {"campaign_key": "a campaign's saved key"},
                            "required": ["campaign_key"], "run": _campaign_rules_get,

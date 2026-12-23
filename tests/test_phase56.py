@@ -227,6 +227,14 @@ check("import reports the bad rows instead of guessing",
 check("importing the same evidence again is skipped", (dup["imported"], dup["skipped_duplicates"]), (0, 1))
 check("CSV import adds a confirmed row", (csv_result["imported"], csv_result["records"][0]["reference"]),
       (1, "ST-2026-2"))
+preview_import = revenue.import_statement(rows=[{"campaign_id": REAL["id"], "state": "confirmed", "amount": 999,
+                                                "currency": "USD", "reference": "ST-PREVIEW-1",
+                                                "date": "2026-12-08"}], user=USER, preview=True)
+preview_after = revenue.summary(USER)
+check("statement preview checks rows and totals without saving anything",
+      (preview_import["preview"], preview_import["would_import"], preview_import["imported"],
+       preview_import["totals"].get("confirmed"), preview_after["confirmed_rewards"]),
+      (True, 1, 0, 999.0, 950.0))
 row_real = next(x for x in r1["campaigns"] if x["campaign_id"] == REAL["id"])
 check("campaign revenue keeps estimated, confirmed and paid apart and keeps the campaign name",
       (row_real["name"], row_real["estimated_rewards"], row_real["confirmed_rewards"], row_real["paid_earnings"],

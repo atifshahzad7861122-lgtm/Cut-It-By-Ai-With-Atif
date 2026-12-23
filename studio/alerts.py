@@ -11,21 +11,21 @@ from . import accounts, auth, ctx
 
 def configured() -> bool:
     s = accounts.settings()
-    return bool(s["discord_webhook"] or (s["telegram_token"] and s["telegram_chat"]))
+    return bool(s.get("discord_webhook") or (s.get("telegram_token") and s.get("telegram_chat")))
 
 
 def send(text: str) -> list:
     """Returns a list of problems (empty when every configured channel accepted the message)."""
     s = accounts.settings()
     problems = []
-    if s["discord_webhook"]:
+    if s.get("discord_webhook"):
         try:
             r = httpx.post(s["discord_webhook"], json={"content": text[:1900], "allowed_mentions": {"parse": []}}, timeout=15)
             if r.status_code >= 400:
                 problems.append(f"Discord said {r.status_code}")
         except Exception as e:  # noqa: BLE001
             problems.append(f"Discord: {str(e)[:80]}")
-    if s["telegram_token"] and s["telegram_chat"]:
+    if s.get("telegram_token") and s.get("telegram_chat"):
         try:
             r = httpx.post(f"https://api.telegram.org/bot{s['telegram_token']}/sendMessage",
                            json={"chat_id": s["telegram_chat"], "text": text[:3900]}, timeout=15)

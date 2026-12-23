@@ -29,9 +29,9 @@ TEXT_LIMITS = dict(branding.TEXT_LIMITS)
 TEXT_LIMITS.update({"cta": 120, "tone": 120})
 MAX_HASHTAGS = branding.MAX_HASHTAGS
 DEFAULT_PRIMARY, DEFAULT_ACCENT = "#FF8B33", "#2A1A12"
-OWNER_KEYS = ("display_name", "brand_name", "handle", "bio", "tone", "cta", "primary_color", "accent_color",
-              "watermark_text", "watermark", "captions", "hashtags", "template", "layout", "industry",
-              "rights_confirmed", "third_party_assets", "guide_file", "logo", "avatar", "cover")
+OWNER_KEYS = ("display_name", "brand_name", "handle", "bio", "niche", "audience", "tone", "voice", "brand_voice", "cta",
+              "primary_color", "accent_color", "watermark_text", "watermark", "captions", "hashtags", "template",
+              "layout", "industry", "rights_confirmed", "third_party_assets", "guide_file", "logo", "avatar", "cover")
 CAMPAIGN_FIELDS = ("duration", "aspect_ratio", "captions", "watermark", "hashtags", "mentions", "cta", "disclosure",
                    "prohibited", "platforms", "rights", "account_requirements")
 # What each platform's official API can do to a profile, with the evidence we checked. `status` is the official
@@ -210,6 +210,8 @@ def _audit(kit: dict, action: str, now: float, note: str = "", details: dict = N
 _GUIDE_KEYS = {
     "brand_name": "display_name", "name": "display_name", "display_name": "display_name",
     "handle": "handle", "username": "handle", "bio": "bio", "description": "bio", "tone": "tone", "voice": "tone",
+    "brand_voice": "tone", "niche": "niche", "audience": "audience", "target_audience": "audience",
+    "audience_positioning": "audience",
     "cta": "cta", "call_to_action": "cta", "primary_color": "primary_color", "brand_color": "primary_color",
     "primary": "primary_color", "accent_color": "accent_color", "accent": "accent_color",
     "watermark": "watermark_text", "watermark_text": "watermark_text", "captions": "captions",
@@ -255,7 +257,9 @@ def parse_guide(text: str) -> dict:
         fields["primary_color"] = _hex(colors[0])
     if len(colors) > 1 and "accent_color" not in fields:
         fields["accent_color"] = _hex(colors[1])
-    tags = _tags([m.group(1) for m in re.finditer(r"(?<![\w&/])#([A-Za-z0-9_]{2,30})", raw)])
+    raw_tags = [m.group(1) for m in re.finditer(r"(?<![\w&/])#([A-Za-z0-9_]{2,30})", raw)]
+    raw_tags = [t for t in raw_tags if not re.fullmatch(r"(?:[0-9A-Fa-f]{6}|[0-9A-Fa-f]{3})", t)]
+    tags = _tags(raw_tags)
     if tags and "hashtags" not in fields:
         fields["hashtags"] = tags
     if not fields and re.search(r"\bcaptions?\s*(off|no)\b", raw, re.I):
@@ -272,8 +276,14 @@ def _clean_owner_input(data) -> dict:
         data["watermark_text"] = data["watermark"]
     if "display_name" not in data and data.get("brand_name"):
         data["display_name"] = data["brand_name"]
+    if "tone" not in data and data.get("brand_voice"):
+        data["tone"] = data["brand_voice"]
+    if "tone" not in data and data.get("voice"):
+        data["tone"] = data["voice"]
     out = {}
     for key in OWNER_KEYS:
+        if key in ("voice", "brand_voice"):
+            continue
         if key not in data or data[key] in (None, ""):
             continue
         val = data[key]
@@ -605,7 +615,8 @@ def _copy_profile_text(kit: dict) -> str:
     """Plain text the owner can copy into a social profile by hand. It is never sent to a platform."""
     f = kit.get("fields") or {}
     lines = []
-    for label, key in (("Display name", "display_name"), ("Handle", "handle"), ("Bio", "bio"), ("CTA", "cta"),
+    for label, key in (("Display name", "display_name"), ("Handle", "handle"), ("Bio", "bio"), ("Niche", "niche"),
+                       ("Audience", "audience"), ("Brand voice", "tone"), ("CTA", "cta"),
                        ("Watermark", "watermark_text")):
         val = (f.get(key) or {}).get("value")
         if val not in (None, "", []):
@@ -724,7 +735,21 @@ def _build_kit(campaign_key: str, account_id: str, guide_text: str, owner_input,
         else:
             bio, b_prov, b_src = "Short clips of the best moments.", "generated suggestion", "PeakCut suggestion"
     bio = _text(bio, TEXT_LIMITS["bio"])
+    niche, n_prov, n_src = pref("niche")
+    if not niche and (prof or {}).get("niche"):
+        niche, n_prov, n_src = prof["niche"], "owner input", "saved branding profile"
+    if not niche:
+        niche, n_prov, n_src = "", "generated suggestion", "none chosen"
+    niche = _text(niche, TEXT_LIMITS["niche"])
+    audience, au_prov, au_src = pref("audience")
+    if not audience and (prof or {}).get("audience"):
+        audience, au_prov, au_src = prof["audience"], "owner input", "saved branding profile"
+    if not audience:
+        audience, au_prov, au_src = "", "generated suggestion", "none chosen"
+    audience = _text(audience, TEXT_LIMITS["audience"])
     tone, t_prov, t_src = pref("tone")
+    if not tone and (prof or {}).get("tone"):
+        tone, t_prov, t_src = prof["tone"], "owner input", "saved branding profile"
     if not tone:
         tone, t_prov, t_src = "Friendly, direct.", "generated suggestion", "PeakCut suggestion"
     tone = _text(tone, TEXT_LIMITS["tone"])
@@ -862,10 +887,10 @@ def _build_kit(campaign_key: str, account_id: str, guide_text: str, owner_input,
             lo, hi = int(dur_rule["value"]["min"]), int(dur_rule["value"]["max"])
         except (KeyError, TypeError, ValueError):
             lo, hi = 0, 0
-        if lo < 5 or hi > 180 or lo > 120 or lo >= hi:
+        problem = campaign_rules.clip_length_problem(lo, hi)
+        if problem:
             conflicts.append({"field": "duration", "campaign_value": dur_rule["value"], "brand_value": "5-180",
-                              "message": f"Campaign rule asks for {lo} to {hi} seconds, outside what the built-in "
-                                         "clipper accepts (5 to 180 seconds, and the shortest at most 120)."})
+                              "message": "Campaign rule asks for " + problem})
         else:
             min_len, max_len = lo, hi
 
@@ -884,7 +909,7 @@ def _build_kit(campaign_key: str, account_id: str, guide_text: str, owner_input,
                               "brand_value": target_platform,
                               "message": f"The campaign does not list {target_platform} as a supported platform."})
     prohibited = _tags(rf["prohibited"]["value"] or []) if rf["prohibited"]["status"] == "known" else []
-    check_text = " ".join([display_name, bio, cta, tone, watermark_text, " ".join(hashtags)]).lower()
+    check_text = " ".join([display_name, bio, niche, audience, cta, tone, watermark_text, " ".join(hashtags)]).lower()
     bad_words = [w for w in prohibited if w.lower() in check_text]
     if bad_words:
         issues.append({"field": "prohibited", "code": "prohibited_content",
@@ -928,6 +953,8 @@ def _build_kit(campaign_key: str, account_id: str, guide_text: str, owner_input,
         "handle": _field(handle, h_prov, h_src),
         "bio": _field(bio, b_prov, b_src),
         "cta": _field(cta, cta_prov, cta_src),
+        "niche": _field(niche, n_prov, n_src),
+        "audience": _field(audience, au_prov, au_src),
         "tone": _field(tone, t_prov, t_src),
         "palette": _field(palette, pal_prov, pal_src),
         "watermark_text": _field(watermark_text, wm_prov, wm_src),
@@ -938,18 +965,23 @@ def _build_kit(campaign_key: str, account_id: str, guide_text: str, owner_input,
         "template": _field(template_id, tmpl_prov, tmpl_src),
         "layout": _field(layout, lay_prov, lay_src),
     }
-    for name in ("display_name", "handle", "bio", "cta", "tone", "watermark_text"):
+    for name in ("display_name", "handle", "bio", "niche", "audience", "cta", "tone", "watermark_text"):
         fields[name]["limit"] = TEXT_LIMITS.get(name, 200)
     fields["hashtags"]["limit"] = MAX_HASHTAGS
 
     missing_required = [x for x in missing_required]
+    optional_missing = [name for name in ("niche", "audience") if not fields[name]["value"]]
     validation = {
         "ok": not conflicts and not missing_required and not issues,
         "issues": issues, "conflicts": conflicts, "missing_required": missing_required,
         "warnings": notes,
+        "optional_missing": optional_missing,
+        "completeness": {"required_missing": len(missing_required), "optional_missing": optional_missing,
+                         "complete": not missing_required and not optional_missing},
         "provenance": {k: v["provenance"] for k, v in fields.items()},
         "field_limits": {"source": "PeakCut verified branding limits", **{k: TEXT_LIMITS[k] for k in
-                        ("display_name", "handle", "bio", "cta", "tone", "watermark_text")}, "hashtags": MAX_HASHTAGS},
+                        ("display_name", "handle", "bio", "niche", "audience", "cta", "tone", "watermark_text")},
+                        "hashtags": MAX_HASHTAGS},
         "platform_limits": {"status": "not_verified",
                             "note": "Platform-specific profile limits are not verified in PeakCut, so only "
                                     "PeakCut's saved limits are checked."},
@@ -1026,7 +1058,8 @@ def get(kit_id: str) -> dict:
     return copy.deepcopy(kit)
 
 
-_GUIDE_LINES = (("display_name", "Brand name"), ("handle", "Handle"), ("bio", "Bio"), ("tone", "Tone"),
+_GUIDE_LINES = (("display_name", "Brand name"), ("handle", "Handle"), ("bio", "Bio"), ("niche", "Niche"),
+                ("audience", "Audience"), ("tone", "Tone"),
                 ("cta", "CTA"), ("primary_color", "Primary color"), ("accent_color", "Accent color"),
                 ("watermark_text", "Watermark"), ("captions", "Captions"), ("hashtags", "Hashtags"),
                 ("template", "Template"), ("layout", "Layout"), ("industry", "Industry"))

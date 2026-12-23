@@ -431,6 +431,26 @@ def peakcut_autonomy_report() -> dict:
 
 
 @mcp.tool()
+def peakcut_warmup_plan(account: str = "") -> dict:
+    """Suggested calm warm-up posting limits per connected account from account age, posted history and owner "
+    "caps. Read only; it automates no engagement and posts nothing."""
+    return _call("warmup_plan", {"account": account} if account else {})
+
+
+@mcp.tool()
+def peakcut_readiness_check(account: str = "", campaign_key: str = "") -> dict:
+    """Read-only checklist of branding profile completeness, OAuth health, scopes, posting limits and warnings. """
+    return _call("readiness_check", {k: v for k, v in (("account", account), ("campaign_key", campaign_key)) if v})
+
+
+@mcp.tool()
+def peakcut_deployment_verify() -> dict:
+    """Safe read-only deployment checklist: config, database, data folder, video tools, publish mode and saved "
+    "account state. No secret value is shown."""
+    return _call("deployment_verify", {})
+
+
+@mcp.tool()
 def peakcut_accounts() -> dict:
     """Connected owner accounts with platform, connection status, campaign eligibility and blocker. Read only; "
     "PeakCut creates no accounts."""

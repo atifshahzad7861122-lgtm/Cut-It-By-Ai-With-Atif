@@ -61,17 +61,28 @@ def _group(posts: list, key_fn) -> list:
         key = key_fn(p)
         if not key:
             continue
-        row = buckets.setdefault(key, {"posts": 0, "views": []})
+        row = buckets.setdefault(key, {"posts": 0, "views": [], "likes": [], "comments": [], "shares": []})
         row["posts"] += 1
         v = _views(p.get("views"))
         if v is not None:
             row["views"].append(v)
+        stats = p.get("stats") if isinstance(p.get("stats"), dict) else {}
+        for name in ("likes", "comments", "shares"):
+            n = _views(stats.get(name))
+            if n is not None:
+                row[name].append(n)
     out = []
     for key, row in buckets.items():
         vals = row["views"]
+        likes, comments, shares = row["likes"], row["comments"], row["shares"]
         out.append({"key": key, "posts": row["posts"], "reported_posts": len(vals),
                     "reported_views": sum(vals),
                     "avg_views": round(sum(vals) / len(vals), 1) if vals else None,
+                    "reported_likes": len(likes), "avg_likes": round(sum(likes) / len(likes), 1) if likes else None,
+                    "reported_comments": len(comments),
+                    "avg_comments": round(sum(comments) / len(comments), 1) if comments else None,
+                    "reported_shares": len(shares),
+                    "avg_shares": round(sum(shares) / len(shares), 1) if shares else None,
                     "enough_data": len(vals) >= MIN_GROUP_POSTS})
     out.sort(key=lambda r: (-(r["enough_data"]), -(r["avg_views"] or 0), str(r["key"]).lower()))
     return out[:MAX_GROUPS]
@@ -130,7 +141,22 @@ def build(days: int = 90, user: str = None) -> dict:
     else:
         suggestions.append(f"Not enough reported posts to suggest a posting time yet (need "
                            f"{times['minimum_posts']} in one group).")
+    likes_total = sum(_views((p.get("stats") or {}).get("likes")) or 0 for p in recent
+                      if isinstance(p.get("stats"), dict))
+    comments_total = sum(_views((p.get("stats") or {}).get("comments")) or 0 for p in recent
+                         if isinstance(p.get("stats"), dict))
+    shares_total = sum(_views((p.get("stats") or {}).get("shares")) or 0 for p in recent
+                       if isinstance(p.get("stats"), dict))
+    if any(isinstance(p.get("stats"), dict) and
+           any(_views(p["stats"].get(k)) is not None for k in ("likes", "comments", "shares")) for p in recent):
+        suggestions.append(f"Reported engagement in this window: {likes_total:,} likes, {comments_total:,} comments "
+                           f"and {shares_total:,} shares. Platforms that did not report these counts are left out, "
+                           "not counted as zero.")
     profile = {"version": 1, "generated_at": now, "generated_at_text": _iso(now), "window_days": days,
+               "engagement": {"likes": likes_total, "comments": comments_total, "shares": shares_total,
+                              "reported_posts": sum(1 for p in recent if isinstance(p.get("stats"), dict) and
+                                                    any(_views(p["stats"].get(k)) is not None
+                                                        for k in ("likes", "comments", "shares")))},
                "sample": {"posted_posts": len(recent), "reported_posts": len(reported),
                           "posts_without_count": len(recent) - len(reported)},
                "by_platform": by_platform, "by_creator": by_creator, "by_campaign": by_campaign,

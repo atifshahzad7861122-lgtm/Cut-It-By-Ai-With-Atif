@@ -34,6 +34,134 @@ def _mine() -> list:
 OPEN = ("scheduled", "posting")
 
 
+# ---------------------------------------------------------------- emergency stop
+# A single owner switch that holds every waiting post and refuses new queue entries until it is turned off.
+def _stop_file() -> Path:
+    return config.DATA_DIR / "publish_stop.json"
+
+
+def stop_status() -> dict:
+    """Is the emergency stop on? Never raises; a missing or damaged file means it is off."""
+    try:
+        data = json.loads(_stop_file().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"stopped": False, "at": 0.0, "by": "", "scope": ""}
+    if not isinstance(data, dict):
+        return {"stopped": False, "at": 0.0, "by": "", "scope": ""}
+    return {"stopped": bool(data.get("stopped")), "at": float(data.get("at") or 0), "by": str(data.get("by") or ""),
+            "scope": str(data.get("scope") or "all")}
+
+
+def _write_stop(stopped: bool, *, user: str = "", scope: str = "all") -> None:
+    path = _stop_file()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(path.name + f".{os.getpid()}.tmp")
+        tmp.write_text(json.dumps({"stopped": bool(stopped), "at": time.time(), "by": str(user or "")[:40],
+                                   "scope": str(scope or "all")[:20]}), encoding="utf-8")
+        tmp.replace(path)
+    except OSError:
+        pass
+
+
+def _resume_problem(p: dict) -> tuple:
+    """Why a held post must stay held on resume, or ('', '') when it is valid and authorized again."""
+    try:
+        with ctx.as_user(p.get("user") or ctx.uid()):
+            if safety.publish_mode() == "blocked" and not safety.test_mode():
+                return "PUBLISH_BLOCKED", "Publishing is blocked. Set PEAKCUT_PUBLISH_MODE first."
+            from . import approvals
+            ok, why = approvals.can_publish(p["job"], p["clip"], user=p.get("user"), account=p.get("account"))
+            if not ok:
+                return "APPROVAL_REQUIRED", why
+            acc = accounts.get(p.get("account"))
+            if not acc:
+                return "NON_RETRYABLE_ERROR", "That account was disconnected."
+            if accounts._connection_status(acc) != "connected":
+                return "ACCOUNT_RECONNECT_REQUIRED", "The account connection needs reconnecting."
+            if acc.get("paused"):
+                return "ACCOUNT_PAUSED", "The account is paused."
+            campaign_key = p.get("campaign") or ""
+            if campaign_key and not accounts.eligible_for_campaign(p["account"], campaign_key):
+                return "ACCOUNT_NOT_ELIGIBLE", "The account is not eligible for this campaign."
+            allowed, policy_why, _ = safety.policy_for_account(acc)
+            if not allowed:
+                return "PERMISSION_ERROR", policy_why
+            return "", ""
+    except Exception as e:  # noqa: BLE001 - a check that fails never releases a post
+        return "NON_RETRYABLE_ERROR", error_types.safe_message(e)
+
+
+def stop_all(scope: str = "all", user: str = None) -> dict:
+    """Emergency stop: hold every waiting post for this owner and refuse new queue entries.
+
+    Already running uploads are not cancelled or corrupted; only waiting posts are held. Nothing is deleted.
+    """
+    scope = str(scope or "all").strip().lower()[:20] or "all"
+    held = 0
+    with _lock:
+        for p in _posts:
+            if user and p.get("user") != user:
+                continue
+            if p.get("status") == "scheduled":
+                p["status"] = "held"
+                p["held_at"] = time.time()
+                p["error_code"] = "EMERGENCY_STOP"
+                p["error"] = "Held by emergency stop. Resume publishing to send it again."
+                held += 1
+        if held:
+            try:
+                _save()
+            except Exception:  # noqa: BLE001 - the stop switch must still be recorded
+                pass
+        _write_stop(True, user=user or "", scope=scope)
+    try:
+        from . import opslog
+        opslog.write("publishing_emergency_stop", user=user or "", scope=scope, held=held)
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        ctx.bump(user or '')
+    except Exception:  # noqa: BLE001
+        pass
+    return {**stop_status(), "held": held}
+
+
+def resume_all(user: str = None) -> dict:
+    """Turn the emergency stop off and put back only held posts that are still valid and authorized."""
+    resumed, kept = 0, 0
+    with _lock:
+        for p in _posts:
+            if user and p.get("user") != user:
+                continue
+            if p.get("status") == "held":
+                code, why = _resume_problem(p)
+                if code:
+                    p.update(status="held", error_code=code,
+                             error="Not resumed: " + (why or code), held_checked_at=time.time())
+                    kept += 1
+                    continue
+                p.update(status="scheduled", due_at=time.time(), error_code="", error=None)
+                p.pop("held_at", None)
+                resumed += 1
+        if resumed or kept:
+            try:
+                _save()
+            except Exception:  # noqa: BLE001
+                pass
+        _write_stop(False, user=user or "")
+    try:
+        from . import opslog
+        opslog.write("publishing_resumed", user=user or "", resumed=resumed, kept_held=kept)
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        ctx.bump(user or '')
+    except Exception:  # noqa: BLE001
+        pass
+    return {**stop_status(), "resumed": resumed, "kept_held": kept}
+
+
 def views_by_campaign() -> dict:
     """Views the platforms reported, per campaign, for posts that really belong to one. Nothing is inferred."""
     out: dict = {}
@@ -361,20 +489,27 @@ def _when(at) -> float:
     return max(t, time.time())
 
 
-def enqueue(job, clip, account_ids, now=False, at=None, day=None, gap_min=None, cap=None) -> list:
+def enqueue(job, clip, account_ids, now=False, at=None, day=None, gap_min=None, cap=None, visibility="") -> list:
     c = creators.get(job["creator"]) or creators.DEFAULTS
     gap_min = c["post_gap_min"] if gap_min is None else gap_min    # a campaign's auto-post brings its own spacing
     cap = c["daily_cap"] if cap is None else cap
     at = None if now or at is None else _when(at)
+    visibility = str(visibility or "").strip().lower()
+    if visibility not in ("", "private", "unlisted", "public"):
+        raise ValueError("Visibility must be private, unlisted or public.")
     made = []
     with _lock:
+        if stop_status().get("stopped"):
+            raise ValueError("Publishing is stopped by the emergency stop. Resume publishing before adding posts.")
+        if safety.publish_mode() == "blocked" and not safety.test_mode():
+            raise ValueError("Publishing is blocked. Set PEAKCUT_PUBLISH_MODE to private_only or live before adding posts.")
         if day is not None and at is not None:  # added from a day on the calendar: that day's limit counts
             d0 = float(day)   # the limit is per platform: three a day means three on YouTube, three on Instagram, three on TikTok
             dcap = int(accounts.settings().get("day_limit", 3))
             want = {}
             for aid in account_ids:
                 a = accounts.get(aid)
-                if a:
+                if a and not a.get("paused"):
                     want[a["platform"]] = want.get(a["platform"], 0) + 1
             for plat, n in want.items():
                 used = sum(1 for p in _mine() if p["status"] in OPEN + ("posted",) and p.get("platform") == plat
@@ -387,6 +522,8 @@ def enqueue(job, clip, account_ids, now=False, at=None, day=None, gap_min=None, 
             acc = accounts.get(aid)
             if not acc or accounts._connection_status(acc) != "connected":
                 continue  # no account is used unless it is explicitly connected
+            if acc.get("paused"):
+                continue  # paused accounts get no new posts, with or without a campaign
             if campaign_key and not accounts.eligible_for_campaign(aid, campaign_key):
                 continue  # not eligible for this campaign
             if any(p["job"] == job["id"] and p["clip"] == clip["id"] and p["account"] == aid
@@ -406,6 +543,8 @@ def enqueue(job, clip, account_ids, now=False, at=None, day=None, gap_min=None, 
                  "score": clip.get("score", 0), "tries": 0, "url": "", "remote_id": "", "error": None, "views": None,
                  "error_code": "", "artifact_id": clip.get("artifact_id") or workflow.artifact_id_for(job, clip),
                  "now": bool(now)}     # "Post now" was pressed: it goes out even while posting is paused
+            if visibility:
+                p["visibility"] = visibility
             _posts.append(p)
             made.append(p)
         _save()
@@ -525,6 +664,18 @@ def _advance_publish_state(job, artifact_id, p):
 
 def _post(p):
     from . import approvals      # imported here: approvals reads jobs, which this module also uses
+    if stop_status().get("stopped"):
+        p.update(status="held", held_at=time.time(), error_code="EMERGENCY_STOP",
+                 error="Held by emergency stop. Resume publishing to send it again.")
+        _save()
+        _mirror(p)
+        return
+    if safety.publish_mode() == "blocked" and not safety.test_mode():
+        p.update(status="held", held_at=time.time(), error_code="PUBLISH_BLOCKED",
+                 error="Held: publishing is blocked. Set PEAKCUT_PUBLISH_MODE to private_only or live first.")
+        _save()
+        _mirror(p)
+        return
     job = jobs.get(p["job"])
     clip = next((c for c in job["clips"] if c["id"] == p["clip"]), None) if job else None
     if job and clip:
@@ -554,6 +705,12 @@ def _post(p):
         _save()
         _mirror(p)
         return
+    if acc.get("paused"):
+        p.update(status="scheduled", due_at=time.time() + APPROVAL_WAIT, error_code="ACCOUNT_PAUSED",
+                 error="Not posted: this account is paused. Resume it in Connected apps to post again.")
+        _save()
+        _mirror(p)
+        return
     campaign_key = p.get("campaign") or (job or {}).get("campaign") or ""
     if campaign_key and not accounts.eligible_for_campaign(p["account"], campaign_key):
         p.update(status="scheduled", due_at=time.time() + APPROVAL_WAIT, error_code="ACCOUNT_NOT_ELIGIBLE",
@@ -570,6 +727,13 @@ def _post(p):
             _save()
             _mirror(p)
             return
+    allowed, policy_why, privacy_override = safety.policy_for_account(acc)
+    if not allowed:
+        p.update(status="scheduled", due_at=time.time() + APPROVAL_WAIT, error_code="PERMISSION_ERROR",
+                 error="Not posted: " + policy_why)
+        _save()
+        _mirror(p)
+        return
     limit_why = _account_cap_block(p, acc)
     if limit_why:
         p.update(status="scheduled", due_at=time.time() + APPROVAL_WAIT, error_code="RATE_LIMITED",
@@ -596,6 +760,14 @@ def _post(p):
             path = drive.ensure_local(p.get("user") or ctx.uid(), job["id"], clip["id"], clip["file"], job["dir"]) or path
         creator = creators.get(job["creator"]) or dict(creators.DEFAULTS, name="clips")
         title, cap = clip.get("title") or clip.get("hook") or "Clip", _caption(clip, creator)
+        privacy = privacy_override or str(p.get("visibility") or creator["privacy"])
+        if safety.publish_mode() == "live" and not safety.test_mode():
+            try:
+                from . import opslog
+                opslog.write("live_publish_attempt", user=p.get("user", ""), account=p.get("account", ""),
+                             platform=acc.get("platform", ""), privacy=privacy)
+            except Exception:  # noqa: BLE001 - audit must not stop the upload
+                pass
         # Remember the artifact identity/hash for this publish (also needed by the idempotency key).
         rec = workflow.record_clip_artifact(job, clip)
         aid, ahash = rec.get("artifact_id", ""), rec.get("artifact_hash", "")
@@ -643,11 +815,11 @@ def _post(p):
                     attempt_id=attempt_id, detail=f"Starting {acc['platform']} publish")
         try:
             if acc["platform"] == "youtube":
-                rid, url = accounts.youtube_upload(acc, path, title, cap + "\n\n#Shorts", clip.get("hashtags", []), creator["privacy"])
+                rid, url = accounts.youtube_upload(acc, path, title, cap + "\n\n#Shorts", clip.get("hashtags", []), privacy)
             elif acc["platform"] == "instagram":
                 rid, url = accounts.instagram_upload(acc, path, f"{title}\n\n{cap}", job["id"])
             elif acc["platform"] == "tiktok":
-                rid, url = accounts.tiktok_upload(acc, path, f"{title}\n\n{cap}", creator["privacy"])
+                rid, url = accounts.tiktok_upload(acc, path, f"{title}\n\n{cap}", privacy)
             else:
                 raise RuntimeError("That kind of account is no longer supported.")
         except Exception as upload_err:  # noqa: BLE001
@@ -757,6 +929,8 @@ def _run():
     # so nine posts planned for 6 pm all start at 6 pm instead of waiting behind each other's uploads.
     while True:
         time.sleep(3)
+        if stop_status().get("stopped"):
+            continue
         due = [p for p in list(_posts) if p["status"] == "scheduled" and p["due_at"] <= time.time() and p.get("user")]
         for p in due:
             try:
@@ -877,6 +1051,14 @@ def _stats_for(recent):
                         if row.get("views") is not None:
                             p["views"] = row["views"]
                         p["stats"] = dict(row)
+                if hasattr(accounts, "youtube_analytics_metrics"):
+                    extra = accounts.youtube_analytics_metrics(acc, ids)
+                    for p in mine:
+                        row2 = extra.get(p["remote_id"]) if isinstance(extra, dict) else None
+                        if row2:
+                            stats = p.get("stats") if isinstance(p.get("stats"), dict) else {}
+                            stats.update(row2)
+                            p["stats"] = stats
             else:
                 views = accounts.youtube_views(acc, ids)
                 for p in mine:
@@ -986,6 +1168,8 @@ def reschedule(pid, due_at, expected_due_at):
 
 
 def retry(pid):
+    if safety.publish_mode() == "blocked" and not safety.test_mode():
+        raise ValueError("Publishing is blocked. Set PEAKCUT_PUBLISH_MODE to private_only or live before retrying posts.")
     with _lock:
         p = next((p for p in _mine() if p["id"] == pid), None)
         if not p or p["status"] not in ("failed", "cancelled", "dry_run"):

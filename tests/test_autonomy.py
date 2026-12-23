@@ -20,8 +20,9 @@ sys.path.insert(0, ".")
 import httpx  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
-from studio import (accounts, agenttools, approvals, auth, autonomy, campaign_intel, campaign_rules,  # noqa: E402
-                    creators, ctx, db, drive, jobs, learning, posting, production, server, xlsx)
+from studio import (accounts, agenttools, analytics, approvals, auth, autonomy, campaign_intel,  # noqa: E402
+                    campaign_rules, creators, ctx, db, drive, earnings, jobs, learning, posting, production,
+                    revenue, server, xlsx)
 
 db.init()
 BASE = "http://127.0.0.1:8766"
@@ -43,7 +44,7 @@ def rules_payload(**overrides):
         "duration": "20-60", "aspect_ratio": "9:16", "captions": True, "watermark": "PeakCut",
         "hashtags": ["tag1"], "mentions": ["@brand"], "cta": "Follow", "disclosure": "#ad",
         "prohibited": ["spam"], "account_requirements": "creator account", "submission_method": "post link",
-        "payout_terms": "$1 per 1k views", "deadline": "2099-12-31",
+        "payout_terms": "$1 per 1k views", "view_threshold": 1000, "deadline": "2099-12-31",
     }
     vals.update(overrides)
     return {"fields": {k: {"value": v, "status": "known", "required": True, "source": "owner",
@@ -372,6 +373,35 @@ check("owner rollback restores the previous learning value and keeps an audit ro
       (True, {}, True))
 
 # ---- 10. daily Excel report: required sheets, blank unknown metrics, safe cells, no secrets
+with ctx.as_user(USER):
+    posting._posts.extend([
+        {"id": "p_watch", "user": USER, "job": job["id"], "clip": "clipA", "creator": "", "campaign": KEY,
+         "account": "acc_auto", "account_name": "@auto", "platform": "tiktok", "status": "posted",
+         "posted_at": time.time() - 600, "due_at": 0, "title": "Watch metric post", "views": 1500,
+         "stats": {"views": 1500, "likes": 10, "comments": 2, "shares": 1, "watch_time_seconds": 45.5,
+                   "retention_percent": 62.5, "source": "mocked platform API"}, "url": "", "error": None},
+        {"id": "p_nowatch", "user": USER, "job": job["id"], "clip": "clipA", "creator": "", "campaign": KEY,
+         "account": "acc_auto", "account_name": "@auto", "platform": "tiktok", "status": "posted",
+         "posted_at": time.time() - 300, "due_at": 0, "title": "No watch metric post", "views": 500,
+         "stats": {"views": 500}, "url": "", "error": None},
+    ])
+    posting._save()
+    an_p1 = analytics.summary(days=14, user=USER)
+    money_p1 = earnings.summary(user=USER)
+    rate_d = earnings.rate_details(KEY)
+check("campaign rate mapping uses My campaigns pay for automatic estimates",
+      (rate_d["rate_per_1000"], rate_d["source"], money_p1["estimated_rewards"]),
+      (2.0, "My campaigns pay", 4.0))
+check("analytics reports watch time and retention only from reported stats",
+      (an_p1["watch_time"]["reported_total_seconds"], an_p1["watch_time"]["posts_reported"],
+       an_p1["watch_time"]["posts_not_reported"], an_p1["watch_time"]["status"],
+       an_p1["retention"]["average_percent"], an_p1["retention"]["posts_reported"]),
+      (45.5, 1, 1, "reported", 62.5, 1))
+empty_watch = analytics._number(None)
+check("analytics keeps missing watch metrics unavailable, never zero",
+      (empty_watch, analytics._number("bad"), analytics._number(-1)), (None, None, None))
+check("official watch/retention adapter stays off without the analytics scope",
+      accounts.youtube_analytics_metrics({"scopes": []}, ["vid1"]), {})
 rep = autonomy.daily_report(USER, date=time.strftime("%Y-%m-%d"), now=time.time())
 names = rep["sheet_names"]
 check("daily workbook has all required sheets",
@@ -396,6 +426,67 @@ check("spreadsheet cells are inline strings with no formulas", (b"<f>" not in sh
 check("report has no OAuth tokens or secrets", (b"token-test" not in book, b"refresh-test" not in book), (True, True))
 check("report Campaigns sheet has score explanation, rule completeness and rights",
       all(h in next(rows for name, rows in rep["sheets"] if name == "Campaigns")[0] for h in ("Score explanation", "Rule completeness", "Rights status", "Blocker")), True)
+new_required = ("Campaign database", "Campaign rules", "Connected accounts readiness", "Source video records",
+                "Generated clips", "Clip quality reports", "Publishing records", "Post performance", "Earnings",
+                "Operational errors", "Daily and weekly summaries")
+check("daily workbook has all 11 Phase 1 report sheets", all(n in names for n in new_required), True)
+rules_sheet = next(rows for name, rows in rep["sheets"] if name == "Campaign rules")
+rights_rule = next((r for r in rules_sheet[1:] if r[0] == KEY and r[2] == "rights"), None)
+check("Campaign rules sheet has every field with status, provenance, quote and rule hash",
+      (rules_sheet[0][:12], rights_rule is not None, rights_rule and rights_rule[5],
+       bool(rights_rule and rights_rule[11] and rights_rule[12]), rights_rule and rights_rule[11] > 0),
+      lambda got: got[1] and got[2] == "known" and got[3] and got[4])
+check("Campaign rules sheet includes all structured rule fields",
+      len({r[2] for r in rules_sheet[1:] if r[0] == KEY}) >= len(campaign_rules.FIELDS), True)
+ready_sheet = next(rows for name, rows in rep["sheets"] if name == "Connected accounts readiness")
+check("Connected accounts readiness sheet includes warm-up stage, caps and blockers",
+      all(h in ready_sheet[0] for h in ("Account ID", "Connection status", "Warm-up stage", "Suggested daily cap",
+                                         "Warm-up blockers", "Scopes summary")), True)
+source_sheet = next(rows for name, rows in rep["sheets"] if name == "Source video records")
+check("Source video records sheet has URL, rights reference and duplicate evidence columns",
+      all(h in source_sheet[0] for h in ("Source URL", "Rights can use", "Rights reference", "Duplicate", "Rank score")), True)
+qc_sheet = next(rows for name, rows in rep["sheets"] if name == "Clip quality reports")
+check("Clip quality reports sheet has detailed problems, format, duplicate and compliance columns",
+      all(h in qc_sheet[0] for h in ("Reasons", "Format detail", "Checks", "Duplicate checked", "Compliance note",
+                                      "Content hash", "Last checked")), True)
+perf_sheet = next(rows for name, rows in rep["sheets"] if name == "Post performance")
+perf_head = perf_sheet[0]
+perf_rows = [dict(zip(perf_head, r)) for r in perf_sheet[1:]]
+watch_row = next((r for r in perf_rows if r.get("Post ID") == "p_watch"), {})
+nw_row = next((r for r in perf_rows if r.get("Post ID") == "p_nowatch"), {})
+check("Post performance reports watch time and retention when the platform reports them",
+      (watch_row.get("Watch time (s)"), watch_row.get("Watch time status"),
+       watch_row.get("Retention (%)"), watch_row.get("Retention status")),
+      (45.5, "reported", 62.5, "reported"))
+check("Post performance marks missing watch time and retention as not reported/unavailable",
+      (nw_row.get("Watch time (s)"), nw_row.get("Watch time status"),
+       nw_row.get("Retention (%)"), nw_row.get("Retention status")),
+      ("not reported/unavailable", "not reported/unavailable", "not reported/unavailable",
+       "not reported/unavailable"))
+earn_sheet = next(rows for name, rows in rep["sheets"] if name == "Earnings")
+earn_auto = next((dict(zip(earn_sheet[0], r)) for r in earn_sheet[1:] if r[0] == "auto:" + KEY), {})
+check("Earnings sheet keeps the automatic estimate and its rate mapping",
+      (earn_auto.get("State"), earn_auto.get("Amount"), "My campaigns pay" in str(earn_auto.get("Basis/note"))),
+      ("estimated", 4.0, True))
+err_sheet = next(rows for name, rows in rep["sheets"] if name == "Operational errors")
+check("Operational errors sheet has time, type, IDs, code and message columns",
+      all(h in err_sheet[0] for h in ("Time", "Type", "Video ID", "Post ID", "Error code", "Message")), True)
+dw_sheet = next(rows for name, rows in rep["sheets"] if name == "Daily and weekly summaries")
+check("Daily and weekly summaries sheet contains daily and weekly rows",
+      (any(r[0] == "Daily" for r in dw_sheet[1:]), any(r[0] == "Weekly total" for r in dw_sheet[1:])), (True, True))
+full_book = xlsx.build(rep["sheets"])
+with zipfile.ZipFile(io.BytesIO(full_book)) as z:
+    sheet_xmls = [z.read(n) for n in z.namelist() if n.startswith("xl/worksheets/sheet")]
+check("full workbook contains every report sheet and no formulas",
+      (len(sheet_xmls), any(b"<f>" in x for x in sheet_xmls)), (len(names), False))
+r_dl = cl.get("/api/autonomy/report.xlsx")
+check("owner can download the Excel report from the authenticated route",
+      (r_dl.status_code, r_dl.headers.get("content-type", ""), r_dl.content[:2],
+       "attachment" in (r_dl.headers.get("content-disposition") or "")),
+      lambda got: got[0] == 200 and got[1].startswith("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+      and got[2] == b"PK" and got[3])
+check("the report download route refuses a bad date",
+      cl.get("/api/autonomy/report.xlsx?date=bad-date").status_code, 400)
 
 # ---- 11. Hermes and agent tokens cannot bypass gates or change learning/safety
 token = cl.post("/api/agents/tokens", json={"label": "autonomy reader", "scopes": ["read"]}, headers=ORIGIN).json()["token"]
@@ -413,6 +504,8 @@ blocked_calls = [cl.put("/api/autonomy/settings", json={"mode": "bounded_auto"},
                          headers={**ORIGIN, "X-Agent-Token": token}).status_code,
                  cl.post("/api/learning/rollback", json={}, headers={**ORIGIN, "X-Agent-Token": token}).status_code]
 check("an agent token is refused on autonomy and learning write routes", blocked_calls, [403, 403, 403, 403])
+check("an agent token is refused on the Excel report download route",
+      cl.get("/api/autonomy/report.xlsx", headers={"X-Agent-Token": token}).status_code, 403)
 hermes_src = Path("hermes/peakcut_mcp.py").read_text(encoding="utf-8")
 check("Hermes bridge exposes autonomy/learning reads and no write bypass",
       (all(f"def {fn}(" in hermes_src for fn in ("peakcut_autonomy_status", "peakcut_autonomy_runs",

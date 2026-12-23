@@ -460,6 +460,40 @@ idempotency_keys = sa.Table(                                              # same
 )
 
 
+publish_plans = sa.Table(                                                 # one clip, many target accounts
+    "publish_plans", meta,
+    sa.Column("id", sa.String(24), primary_key=True),
+    sa.Column("user_id", sa.String(40), nullable=False, index=True),
+    sa.Column("job_id", sa.String(60), nullable=False),
+    sa.Column("clip_id", sa.String(60), nullable=False),
+    sa.Column("title", sa.String(200), nullable=False, server_default=""),
+    sa.Column("targets", sa.Text, nullable=False, server_default="[]"),        # eligible targets as JSON
+    sa.Column("skipped", sa.Text, nullable=False, server_default="[]"),        # skipped targets with reasons
+    sa.Column("requires_approval", sa.Boolean, nullable=False, server_default=sa.true()),
+    sa.Column("state", sa.String(24), nullable=False, server_default="draft"),
+    sa.Column("approval_id", sa.String(24), nullable=False, server_default=""),
+    sa.Column("created_at", sa.Float, nullable=False),
+    sa.Column("updated_at", sa.Float, nullable=False),
+)
+
+publish_jobs = sa.Table(                                                  # one independent job per target account
+    "publish_jobs", meta,
+    sa.Column("id", sa.String(24), primary_key=True),
+    sa.Column("plan_id", sa.String(24), sa.ForeignKey("publish_plans.id", ondelete="CASCADE"), nullable=False, index=True),
+    sa.Column("user_id", sa.String(40), nullable=False, index=True),
+    sa.Column("post_id", sa.String(40), nullable=False, server_default=""),     # the queue post this job follows
+    sa.Column("account_id", sa.String(60), nullable=False),
+    sa.Column("platform", sa.String(20), nullable=False, server_default=""),
+    sa.Column("scheduled_at", sa.Float),
+    sa.Column("visibility", sa.String(20), nullable=False, server_default=""),
+    sa.Column("state", sa.String(20), nullable=False, server_default="pending"),
+    sa.Column("last_error_code", sa.String(40), nullable=False, server_default=""),
+    sa.Column("idempotency_key", sa.String(160), nullable=False, server_default=""),  # content+destination+slot
+    sa.Column("created_at", sa.Float, nullable=False),
+    sa.Column("updated_at", sa.Float, nullable=False),
+)
+
+
 def init():
     meta.create_all(engine)
     # Additive, recorded migrations (including the old agent_steps.video upgrade). A failure stops startup:

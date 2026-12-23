@@ -124,11 +124,28 @@ def classify_exception(exc) -> str:
     return "NON_RETRYABLE_ERROR"
 
 
+def redact_secrets(text, limit: int = None) -> str:
+    """Remove token-shaped values from text before it is logged, stored or shown.
+
+    Covers bearer headers, key=value and JSON secrets, encrypted Fernet values, agent tokens (pk_...),
+    Google (ya29...) and Meta (EAA...) access tokens, and agent-token headers. URLs are kept as they are.
+    """
+    out = str(text or "")
+    out = re.sub(r"(?i)(Bearer\s+)[A-Za-z0-9._~+/=-]+", r"\1[hidden]", out)
+    out = re.sub(r"(?i)((?:access_token|refresh_token|id_token|client_secret|token|password|api_key|secret)"
+                 r"[\"']?\s*[:=]\s*[\"']?)[^\s\"'&,}]+", r"\1[hidden]", out)
+    out = re.sub(r"(?i)((?:^|[\s&?]))(token|secret|password|code|state)=([^&\s\"']+)", r"\1\2=[hidden]", out)
+    out = re.sub(r"fernet:v1:[A-Za-z0-9]+:[A-Za-z0-9_=-]+", "[hidden]", out)
+    out = re.sub(r"\bpk_[A-Za-z0-9_-]{12,}", "[hidden]", out)
+    out = re.sub(r"\bya29\.[A-Za-z0-9._\-]+", "[hidden]", out)
+    out = re.sub(r"\bEAA[A-Za-z0-9._\-]{10,}", "[hidden]", out)
+    out = re.sub(r"(?i)(x-agent-token\s*[:=]\s*)[^\s,;\"']+", r"\1[hidden]", out)
+    return out if limit is None else out[:limit]
+
+
 def safe_message(exc, limit: int = 200) -> str:
     """A short error line for logs and events: no bearer tokens, webhook secrets or signed query values."""
-    text = str(exc or "")
-    text = re.sub(r"Bearer\s+[A-Za-z0-9._~+/=-]+", "Bearer [hidden]", text, flags=re.I)
-    text = re.sub(r"(?i)(token|secret|password|code|access_token|refresh_token)=([^&\s\"']+)", r"\1=[hidden]", text)
+    text = redact_secrets(exc)
     text = re.sub(r"https?://[^\s\"']+", "[url]", text)
     text = " ".join(text.split())
     return text[:limit]
