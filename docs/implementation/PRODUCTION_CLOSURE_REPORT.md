@@ -45,7 +45,7 @@ The working tree already contained uncommitted changes from earlier phases (incl
 - `python -m py_compile` on all changed Python modules and tests: exit 0.
 - `tests/test_production_accounts.py`: **103 PASS, 0 FAIL**, `ALL PASSED`, exit 0.
 - Focused standalone tests: `test_connect` (ALL PASSED), `test_bulk_connect` (77 checks ALL PASSED), `test_phase1` (ALL PASS), `test_publishing` (passed), `test_production_hardening` (passed), `test_multi_account` (passed), `test_agent_tools` (passed), `test_agentloop` (passed), `test_multistream` (passed), `test_schedule` (passed).
-- Full suite `.venv/Scripts/python.exe tests/run.py`: **103 suites, 3015 checks passed, 101 unittest cases, failures 0, errors 0, skipped 0**, `All tests passed.`, exit 0.
+- Full suite `.venv/Scripts/python.exe tests/run.py`: **106 suites, 3150 checks passed, 101 unittest cases, failures 0, errors 0, skipped 0**, `All tests passed.`, exit 0 (final run after registering the improvements, readiness and beta verification suites).
 - Failures: none in final runs. Predated failures: none observed; the working tree contains unrelated uncommitted earlier work, and no failures were hidden or skipped.
 - Skipped tests: 0 reported by the suite.
 
@@ -79,4 +79,4 @@ The working tree already contained uncommitted changes from earlier phases (incl
 
 ## Commit status
 
-**Not committed.** No commit or push was made. The repository still has all uncommitted changes from this and earlier phases; commit only when the owner asks.
+**Committed locally, not pushed.** The beta release preparation is in commit `702c998` ("Prepare Picut multi-platform beta release"). The test registration and browser status fix is in commit `c5b86e7` ("fix: register remaining beta test suites and update browser status"). Unrelated earlier audit, research and screenshot files in the working tree are still uncommitted.

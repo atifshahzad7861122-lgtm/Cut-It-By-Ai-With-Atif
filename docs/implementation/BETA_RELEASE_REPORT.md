@@ -84,7 +84,7 @@ All commands used the project Python `.venv/Scripts/python.exe` from the reposit
 | `python tools/check_publish_plans_screen.py` | PASS (`ALL PASSED`), exit 0 | 13 Playwright browser checks for Settings > Publish plans; no real OAuth or post |
 | `python tools/provider_smoke.py --help` | PASS, exit 0 | tool help printed; no provider call |
 | `python tools/provider_smoke.py --list` | PASS, exit 0 | `{"accounts": []}`; no provider call |
-| `python tests/run.py` | PASS (`All tests passed.`), exit 0 | 103 suites, 3015 checks, 101 unittest cases, 0 failures, 0 errors, 0 skipped (final run log) |
+| `python tests/run.py` | PASS (`All tests passed.`), exit 0 | 106 suites, 3150 checks, 101 unittest cases, 0 failures, 0 errors, 0 skipped (final run log) |
 
 Failures: none in the final runs above. Skipped tests: 0 reported by the suite. No failures were hidden or weakened.
 The full suite was run on the working tree during this verification session; the final result is recorded above.
