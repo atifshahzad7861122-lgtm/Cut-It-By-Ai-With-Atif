@@ -59,7 +59,7 @@ The working tree already contained uncommitted changes from earlier phases (incl
 
 ## Browser-UI status
 
-**Not verified in a browser.** The dashboard Twitch card, filter/checkbox, Twitch settings guide and existing safety controls were edited and the code compiles; automated browser/manual UI verification was not performed. The exact manual browser steps are in `docs/implementation/BETA_VERIFICATION_CHECKLIST.md`.
+**Local browser pass: PASS with temporary data. Real-server check: PENDING_BROWSER_QA.** A local browser pass on temporary stand-in data checked the Connected apps page (four platform cards, Twitch card, filters, capability badges and Twitch identity-only wording), bulk connect links, account controls, emergency stop/resume, and the Publish plans screen. `tools/check_publish_plans_screen.py` passed 13 checks in Playwright Chromium. The full evidence is in `docs/implementation/BETA_RELEASE_REPORT.md`. No real provider sign-in or post was done. The owner must still check the real HTTPS server and real-provider OAuth with the steps in `docs/implementation/BETA_VERIFICATION_CHECKLIST.md`.
 
 ## Smoke-test instructions (for the owner, on the real server)
 
